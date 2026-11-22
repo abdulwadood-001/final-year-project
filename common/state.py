@@ -15,6 +15,7 @@ Every change is published on Redis channel `honeybot:state`.
 """
 
 import os
+import re
 import json
 import time
 import random
@@ -45,7 +46,7 @@ DEFAULTS = {
         "model": "ISN-4000", "vendor": "IndusSense", "firmware": "1.0.7",
         "serial": "ISN4K-21-00417", "temperature": "24.3", "pressure": "101.3",
         "humidity": "61.2", "temp_threshold": "80", "pressure_threshold": "150",
-        "alarm": "none", "interval": "5", "mode": "auto", "plc_link": "up",
+        "alarm": "none", "interval": "30", "mode": "auto", "plc_link": "up",
     },
 }
 
@@ -184,6 +185,11 @@ class DeviceState:
         """Apply attacker-supplied sensor settings. `cfg` is a plain dict, so a
         form field called e.g. `actor` can no longer collide with the keyword."""
         clean = {k: str(v)[:64] for k, v in (cfg or {}).items() if k in self.SENSOR_WRITABLE}
+        for k in ("temp_threshold", "pressure_threshold", "interval"):
+            # like a real HMI, non-numeric values are refused (v0.7 stored them, and the
+            # next tick then reset the whole device – an easy honeypot fingerprint)
+            if k in clean and not re.fullmatch(r"-?\d{1,6}(\.\d{1,3})?", clean[k].strip()):
+                del clean[k]
         if clean:
             self.set("sensor", actor=actor, **clean)
         return clean
@@ -194,9 +200,10 @@ class DeviceState:
         try:
             t, p, h = float(s["temperature"]), float(s["pressure"]), float(s["humidity"])
             # random walk with mean reversion towards realistic baselines
-            t += (24.5 - t) * 0.15 + random.uniform(-0.6, 0.6)
-            p += (101.3 - p) * 0.15 + random.uniform(-0.8, 0.8)
-            h += (60.0 - h) * 0.10 + random.uniform(-0.5, 0.5)
+            # FR-IS-02: Gaussian measurement noise
+            t += (24.5 - t) * 0.15 + random.gauss(0, 0.35)
+            p += (101.3 - p) * 0.15 + random.gauss(0, 0.45)
+            h += (60.0 - h) * 0.10 + random.gauss(0, 0.30)
             # rare spike so threshold breaches are observable to attackers
             if random.random() < 0.01:
                 t += random.uniform(55, 70)

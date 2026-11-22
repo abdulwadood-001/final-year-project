@@ -13,7 +13,9 @@ State (lock, sensor readings, camera motion) comes from the shared Device State.
 
 import os
 import sys
+import html
 import json
+import random
 import time
 import base64
 import asyncio
@@ -29,7 +31,7 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response, RedirectResponse
 
-from common.db import Session
+from common.db import Session, install_shutdown_handler
 from common.state import STATE, start_heartbeat
 from common.creds import is_weak
 from common import capture
@@ -44,6 +46,9 @@ CCTV_TLS_PORT = int(os.environ.get("HTTPS_CCTV_PORT", 8443))
 LOCK_PORT = int(os.environ.get("HTTP_LOCK_PORT", 8081))
 SENSOR_PORT = int(os.environ.get("HTTP_SENSOR_PORT", 8082))
 CERT_DIR = os.environ.get("CERT_DIR", "/app/data")
+MAX_BODY = int(os.environ.get("CAPTURE_MAX_BYTES", 10 * 1024 * 1024))
+MAX_BODIES_TOTAL = 64 * 1024 * 1024    # request bodies held in memory by all clients together
+MAX_CONCURRENT = 300
 SESSION_IDLE = 300          # an HTTP "session" = same IP+device, < 5 min idle
 
 
@@ -97,19 +102,43 @@ def _basic(request):
     return None
 
 
+_in_flight = {"bytes": 0}
+
+
+async def read_body(request):
+    """Read at most MAX_BODY bytes. Returns (body, oversize). v0.7 read any size into
+    memory, so a single large upload could kill the 256 MB container."""
+    try:
+        declared = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        declared = 0
+    if declared > MAX_BODY or _in_flight["bytes"] + declared > MAX_BODIES_TOTAL:
+        return b"", True
+    buf = bytearray()
+    try:
+        async for chunk in request.stream():
+            buf.extend(chunk)
+            _in_flight["bytes"] += len(chunk)
+            if len(buf) > MAX_BODY or _in_flight["bytes"] > MAX_BODIES_TOTAL:
+                return bytes(buf[:MAX_BODY]), True
+    except Exception:
+        pass
+    finally:
+        _in_flight["bytes"] -= len(buf)
+    return bytes(buf), False
+
+
 def add_logging(app, device, server_header, port):
     @app.middleware("http")
     async def log_everything(request: Request, call_next):
         ip = _ip(request) if request.client else "unknown"
         sport = request.client.port if request.client else None
         ua = request.headers.get("user-agent", "")
-        s = SESSIONS.get(ip, sport, device, port, ua)
+        real_port = (request.scope.get("server") or (None, port))[1] or port    # 8080 vs 8443
+        s = SESSIONS.get(ip, sport, device, real_port, ua)
         request.state.hs = s
-        body = b""
-        try:
-            body = await request.body()
-        except Exception:
-            pass
+        body, oversize = await read_body(request)
+        request._body = body                   # handlers below re-use it
         creds = _basic(request)
         if creds is not None:
             u, p = creds
@@ -118,25 +147,29 @@ def add_logging(app, device, server_header, port):
             request.state.basic_ok = ok
         else:
             request.state.basic_ok = False
-        try:
-            response = await call_next(request)
-        except Exception as e:
-            log.debug("handler error %s", e)
-            response = Response("Internal Server Error", status_code=500)
+        if oversize:
+            response = Response("Request Entity Too Large", status_code=413, headers={"Connection": "close"})
+        else:
+            try:
+                response = await call_next(request)
+            except Exception as e:
+                log.debug("handler error %s", e)
+                response = Response("Internal Server Error", status_code=500)
         response.headers["Server"] = server_header
-        hdrs = {k: v for k, v in request.headers.items()
-                if k.lower() not in ("authorization", "cookie")}
-        if body and request.method in ("POST", "PUT", "PATCH") \
+        hdrs = {k[:100]: v[:2000] for k, v in list(request.headers.items())[:60]}     # FR-HT-03: all of them
+        if len(body) > 4000 and not getattr(request.state, "captured", False):
+            capture.store(s, body, "http_body", filename=request.url.path)            # the event keeps 4 KB
+        elif body and request.method in ("POST", "PUT", "PATCH") \
                 and not getattr(request.state, "captured", False) and capture.looks_interesting(body):
             capture.store(s, body, "http_body", filename=request.url.path)
         s.event("http_request",
                 command=f"{request.method} {request.url.path}"
                         + (f"?{request.url.query}" if request.url.query else ""),
-                payload=body[:2048].decode("utf-8", "replace") if body else None,
+                payload=body[:4000].decode("utf-8", "replace") if body else None,
                 method=request.method, path=request.url.path, query=request.url.query,
                 status=response.status_code, user_agent=ua, headers=hdrs,
                 body_sha256=hashlib.sha256(body).hexdigest() if body else None,
-                body_size=len(body), port=port)
+                body_size=len(body), port=real_port, scheme=request.url.scheme, oversize=oversize)
         return response
 
 
@@ -149,7 +182,7 @@ def not_found(server):
 # ═══════════════════════════════════════════════════════════════════════════
 #  CCTV camera  (:8080 / :8443)
 # ═══════════════════════════════════════════════════════════════════════════
-CCTV_SERVER = "Boa/0.94.14rc21"
+CCTV_SERVER = "Boa/0.94.14rc21 (IPC-HFW2431S; V5.5.3 build 180512)"     # FR-CC-04
 cctv = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 add_logging(cctv, "cctv", CCTV_SERVER, CCTV_PORT)
 
@@ -207,10 +240,12 @@ async def cctv_login(request: Request):
     log.info("CCTV %s | %s:%s | %s", _ip(request), u, p, "ACCEPT" if ok else "REJECT")
     st = STATE.get("cctv")
     if not ok:
-        await asyncio.sleep(1)
+        await asyncio.sleep(random.uniform(0.2, 0.8))
         return HTMLResponse(CCTV_LOGIN.format(css=CCTV_CSS, model=st["model"], fw=st["firmware"],
                                               err='<div class="err">Invalid user name or password.</div>'))
     tok = secrets.token_hex(16)
+    while len(WEB_TOKENS) >= 1000:
+        WEB_TOKENS.pop(next(iter(WEB_TOKENS)))
     WEB_TOKENS[tok] = u
     r = RedirectResponse("/live", status_code=302)
     r.set_cookie("WebSession", tok, httponly=True)
@@ -227,7 +262,7 @@ async def cctv_live(request: Request):
     cams = "".join(f'<div class="cam"><span>CH{i+1} {n}</span>'
                    f'{"<i>&#9679; MOTION</i>" if (st["motion"] == "true" and i == 0) else ""}</div>'
                    for i, n in enumerate(names))
-    return CCTV_LIVE.format(css=CCTV_CSS, model=st["model"], user=user, cams=cams, serial=st["serial"],
+    return CCTV_LIVE.format(css=CCTV_CSS, model=st["model"], user=html.escape(user), cams=cams, serial=st["serial"],
                             fw=st["firmware"], res=st["resolution"], rec=st["recording"],
                             motion=st["motion"], last=st["last_motion"] or "-")
 
@@ -299,7 +334,7 @@ async def cctv_any(path: str):
 # ═══════════════════════════════════════════════════════════════════════════
 #  Smart lock REST API  (:8081)
 # ═══════════════════════════════════════════════════════════════════════════
-LOCK_SERVER = "lighttpd/1.4.35"
+LOCK_SERVER = "lighttpd/1.4.35 (SL-200; fw 2.1.4)"
 lock = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 add_logging(lock, "smartlock", LOCK_SERVER, LOCK_PORT)
 
@@ -331,7 +366,7 @@ async def lock_auth(request: Request):
     request.state.hs.auth(u, p, ok, method="api")
     log.info("LOCK %s | %s:%s | %s", _ip(request), u, p, "ACCEPT" if ok else "REJECT")
     if not ok:
-        await asyncio.sleep(0.8)
+        await asyncio.sleep(random.uniform(0.2, 0.8))
         return JSONResponse({"error": "invalid_credentials"}, status_code=401)
     exp = (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat(timespec="seconds")
     return {"token": STATE.field("smartlock", "api_token"), "expires": exp}
@@ -371,7 +406,7 @@ async def lock_any(path: str):
 # ═══════════════════════════════════════════════════════════════════════════
 #  Industrial sensor HMI  (:8082)  — HTTP Basic auth, cleartext (ICS realism)
 # ═══════════════════════════════════════════════════════════════════════════
-SENSOR_SERVER = "GoAhead-Webs"
+SENSOR_SERVER = "GoAhead-Webs (ISN-4000; fw 1.0.7)"
 sensor = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 add_logging(sensor, "sensor", SENSOR_SERVER, SENSOR_PORT)
 SENSOR_401 = {"WWW-Authenticate": 'Basic realm="ISN-4000"'}
@@ -386,10 +421,12 @@ def _need_auth():
 async def sensor_index(request: Request):
     if not request.state.basic_ok:
         return _need_auth()
-    s = STATE.get("sensor")
+    s = {k: html.escape(str(v)) for k, v in STATE.get("sensor").items()}
     alarm_color = "#c00" if s["alarm"] != "none" else "#080"
-    hist = "".join(f"<tr><td>-{i*5}s</td><td>{float(s['temperature']) + (i % 3 - 1) * 0.3:.1f}</td>"
-                   f"<td>{float(s['pressure']) + (i % 2) * 0.4:.1f}</td></tr>" for i in range(8))
+    # FR-IS-03: the real recorded history (one sample per state tick), newest first
+    hist = "".join(f"<tr><td>{html.escape(str(h.get('ts', ''))[11:19])}</td><td>{h.get('temperature')}</td>"
+                   f"<td>{h.get('pressure')}</td><td>{h.get('humidity')}</td></tr>"
+                   for h in STATE.history("sensor", 12))
     return f"""<html><head><title>ISN-4000 HMI</title><meta http-equiv="refresh" content="5">
 <style>body{{font-family:Verdana;font-size:12px;background:#eee}}table{{border-collapse:collapse}}
 td,th{{border:1px solid #999;padding:4px 10px;background:#fff}}h3{{background:#036;color:#fff;padding:6px}}</style></head>
@@ -402,7 +439,7 @@ Temp <input name="temp_threshold" value="{s['temp_threshold']}" size="4">
 Pressure <input name="pressure_threshold" value="{s['pressure_threshold']}" size="4">
 Interval <input name="interval" value="{s['interval']}" size="3"> s
 <input type="submit" value="Apply"></form><br><b>History</b>
-<table><tr><th>t</th><th>Temp</th><th>Pressure</th></tr>{hist}</table>
+<table><tr><th>Time (UTC)</th><th>Temp</th><th>Pressure</th><th>Humidity</th></tr>{hist}</table>
 <p>Firmware {s['firmware']} &middot; PLC link {s['plc_link']} &middot; Modbus/TCP :502</p></body></html>"""
 
 
@@ -462,10 +499,11 @@ def ensure_cert():
 
 
 async def main():
+    install_shutdown_handler()
     STATE.init_defaults()
     start_heartbeat("http", port=CCTV_PORT, device="cctv,smartlock,sensor", protocol="HTTP")
     common = dict(host="0.0.0.0", log_level="warning", server_header=False, date_header=True,
-                  proxy_headers=False)
+                  proxy_headers=False, limit_concurrency=MAX_CONCURRENT, timeout_keep_alive=15)
     servers = [uvicorn.Server(uvicorn.Config(cctv, port=CCTV_PORT, **common)),
                uvicorn.Server(uvicorn.Config(lock, port=LOCK_PORT, **common)),
                uvicorn.Server(uvicorn.Config(sensor, port=SENSOR_PORT, **common))]

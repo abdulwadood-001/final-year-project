@@ -4,41 +4,40 @@ HoneyBot-IoT — SSH honeypot  (device: Smart Lock, port 2222)
 * Paramiko ServerInterface: logs every password / public-key attempt
 * Interactive shell AND exec requests (`ssh host "wget …"` – how most bots work)
 * Every command goes through the shared FakeShell and is logged as an event
-* Progressive delay after failed logins from the same IP (brute-force realism)
+* 200–800 ms delay after failed logins (brute-force realism, FR-SL-04)
 * Banner matches the device (Dropbear, as on real embedded locks)
 """
 
 import os
 import re
 import sys
+import random
 import time
 import socket
 import logging
 import threading
-from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import paramiko
-from common.db import Session
+from common.db import Session, install_shutdown_handler
 from common.fakeshell import FakeShell
 from common.state import STATE, start_heartbeat
 from common.creds import is_weak
 from common import capture
+from common.limits import ConnLimiter
 
 PORT = int(os.environ.get("SSH_PORT", 2222))
 DEVICE = "smartlock"
 KEY_FILE = os.environ.get("SSH_HOST_KEY", "/app/data/ssh_host_rsa_key")
 SERVER_VERSION = "SSH-2.0-dropbear_2019.78"
-MAX_CONN_PER_IP = 20
+MAX_EXEC_LEN = 4096            # longest exec command checked for file uploads
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | ssh | %(message)s")
 log = logging.getLogger("ssh")
 logging.getLogger("paramiko").setLevel(logging.CRITICAL)
 
-_failures = defaultdict(int)          # ip -> recent failed logins
-_conn_count = defaultdict(int)
-_lock = threading.Lock()
+LIMIT = ConnLimiter(max_per_ip=20)
 
 
 def get_host_key():
@@ -65,12 +64,8 @@ class HoneySSH(paramiko.ServerInterface):
 
     def check_auth_password(self, username, password):
         ok = is_weak(DEVICE, username, password)
-        with _lock:
-            fails = _failures[self.s.ip]
-        if not ok and fails:
-            time.sleep(min(0.4 * fails, 3.0))       # intentional brute-force delay
-        with _lock:
-            _failures[self.s.ip] = 0 if ok else fails + 1
+        if not ok:
+            time.sleep(random.uniform(0.2, 0.8))    # FR-SL-04: 200–800 ms after a failed login
         self.s.auth(username, password, ok, method="password")
         log.info("%s | %s:%s | %s", self.s.ip, username, password, "ACCEPT" if ok else "REJECT")
         return paramiko.AUTH_SUCCESSFUL if ok else paramiko.AUTH_FAILED
@@ -222,12 +217,15 @@ def scp_sink(chan, shell, session, target):
     return files
 
 
-def serve_channel(chan, meta, session):
-    shell = FakeShell(DEVICE, session=session, user=session.username or "root")
+def serve_channel(chan, meta, session, machine):
+    # every channel gets its own shell process, but all share the connection's filesystem:
+    # bots run `wget`, `chmod` and `./x` as three separate exec requests
+    shell = FakeShell(DEVICE, session=session, user=session.username or "root", parent=machine)
     try:
         cmd = meta["exec"]
-        scp = SCP_SINK_RE.match(cmd) if cmd else None
-        sink = STDIN_SINK_RE.search(cmd) if cmd and not scp else None
+        short = cmd if cmd and len(cmd) <= MAX_EXEC_LEN else None
+        scp = SCP_SINK_RE.match(short) if short else None
+        sink = STDIN_SINK_RE.search(short) if short and not scp else None
         if scp:
             session.command(cmd, output="")
             scp_sink(chan, shell, session, scp.group(1))
@@ -265,13 +263,11 @@ def serve_channel(chan, meta, session):
 
 def handle(sock, addr):
     ip, sport = addr[0], addr[1]
-    with _lock:
-        _conn_count[ip] += 1
-        too_many = _conn_count[ip] > MAX_CONN_PER_IP
+    allowed = LIMIT.acquire(ip)
     session = Session("SSH", DEVICE, ip, sport, PORT)
     transport = None
     try:
-        if too_many:
+        if not allowed:
             session.event("rate_limited")
             return
         transport = paramiko.Transport(sock)
@@ -288,6 +284,7 @@ def handle(sock, addr):
         # `ssh host "cmd"` several times over one transport, or a shell + exec)
         served = 0
         workers = []
+        machine = FakeShell(DEVICE, session=session)
         while transport.is_active() and served < 25:
             chan = transport.accept(20)
             if chan is None:
@@ -298,7 +295,7 @@ def handle(sock, addr):
             served += 1
             meta = server._chan(chan.get_id())
             meta["event"].wait(10)
-            t = threading.Thread(target=serve_channel, args=(chan, meta, session), daemon=True)
+            t = threading.Thread(target=serve_channel, args=(chan, meta, session, machine), daemon=True)
             t.start()
             workers.append(t)
         # wait for running shells / exec channels before closing the connection
@@ -310,8 +307,8 @@ def handle(sock, addr):
         log.debug("error %s: %s", ip, e)
     finally:
         session.close()
-        with _lock:
-            _conn_count[ip] -= 1
+        if allowed:
+            LIMIT.release(ip)
         if transport:
             transport.close()
         else:                       # rate-limited / failed before the transport existed
@@ -327,6 +324,7 @@ HOST_KEY = None
 def main():
     global HOST_KEY
     HOST_KEY = get_host_key()
+    install_shutdown_handler()
     STATE.init_defaults()
     start_heartbeat("ssh", port=PORT, device=DEVICE, protocol="SSH")
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

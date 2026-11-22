@@ -9,19 +9,23 @@ HoneyBot-IoT — Telnet honeypot  (device: Industrial Sensor, port 2323)
 
 import os
 import sys
+import random
 import asyncio
 import logging
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from common.db import Session
+from common.db import Session, install_shutdown_handler
 from common.fakeshell import FakeShell
 from common.state import STATE, start_heartbeat
 from common.creds import is_weak
+from common.limits import ConnLimiter
 
 PORT = int(os.environ.get("TELNET_PORT", 2323))
 DEVICE = "sensor"
 IDLE_TIMEOUT = 60
+MAX_SESSION = 1800            # seconds – no connection may stay longer
+LIMIT = ConnLimiter(max_per_ip=20)
 
 IAC, DONT, DO, WONT, WILL, SB, SE = 255, 254, 253, 252, 251, 250, 240
 ECHO, SGA = 1, 3
@@ -120,6 +124,21 @@ class TelnetIO:
 async def handle(reader, writer):
     peer = writer.get_extra_info("peername") or ("unknown", 0)
     ip, sport = peer[0], peer[1]
+    if not LIMIT.acquire(ip):
+        s = Session("Telnet", DEVICE, ip, sport, PORT)
+        s.event("rate_limited")
+        s.close("rate_limited")
+        writer.close()
+        return
+    try:
+        await asyncio.wait_for(serve(reader, writer, ip, sport), timeout=MAX_SESSION)
+    except asyncio.TimeoutError:
+        pass
+    finally:
+        LIMIT.release(ip)
+
+
+async def serve(reader, writer, ip, sport):
     session = Session("Telnet", DEVICE, ip, sport, PORT)
     io = TelnetIO(reader, writer)
     shell = None
@@ -138,7 +157,7 @@ async def handle(reader, writer):
             if ok:
                 user = username
                 break
-            await asyncio.sleep(1.0 + attempt * 0.5)
+            await asyncio.sleep(random.uniform(0.2, 0.8) + attempt * 0.2)
             await io.send("Login incorrect\r\n")
         if io.negotiation:
             session.event("telnet_negotiation", payload=",".join(io.negotiation[:40]))
@@ -152,7 +171,8 @@ async def handle(reader, writer):
             line = await io.readline(echo=True)
             if not line.strip():
                 continue
-            out, ex = shell.run(line)
+            # in a worker thread: one attacker's command must never stall the others
+            out, ex = await asyncio.to_thread(shell.run, line)
             if out:
                 await io.send(out + "\n")
             if ex:
@@ -172,6 +192,7 @@ async def handle(reader, writer):
 
 
 async def main():
+    install_shutdown_handler()
     STATE.init_defaults()
     start_heartbeat("telnet", port=PORT, device=DEVICE, protocol="Telnet")
     server = await asyncio.start_server(handle, "0.0.0.0", PORT)

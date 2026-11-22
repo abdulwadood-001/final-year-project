@@ -38,7 +38,12 @@ def _load(device):
 _CACHE = {}
 
 
-def is_weak(device, username, password):
+def profile(device):
+    """The (username, password) pairs this device accepts, incl. WEAK_CREDS_* overrides."""
     if device not in _CACHE:
         _CACHE[device] = _load(device)
-    return (username or "", password or "") in _CACHE[device]
+    return _CACHE[device]
+
+
+def is_weak(device, username, password):
+    return (username or "", password or "") in profile(device)

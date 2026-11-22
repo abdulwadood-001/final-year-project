@@ -15,7 +15,11 @@ Weak-label mapping (docs/MILESTONE_60.md §5, scope M8-FE-1 six classes):
     protocol_exploit  ← PROTOCOL_EXPLOIT
     brute_force       ← BRUTE_FORCE, CREDENTIAL_STUFFING, CREDENTIAL_COMPROMISE
     port_scan         ← RECONNAISSANCE, WEB_SCAN, RTSP_ROUTE_ENUM
+    protocol_exploit  ← also POST_EXPLOITATION (abuse of a service after entry)
+    brute_force       ← also VIDEO_STREAM_ACCESS (stream opened with a default password)
+    port_scan         ← also MULTI_PROTOCOL_ATTACK, ICS_PROCESS_MONITORING (looking around)
     normal            ← no detection touches the session
+(v0.7 left those four types out, so such sessions were labelled "normal".)
 When several apply, the most severe class (top of the list) wins.
 
 Caveat (stated in docs/MODEL_CARD.md): a model trained on rule labels can learn the
@@ -25,7 +29,9 @@ features that the rules do NOT look at (timing, ratios, protocol mix).
 
 import csv
 import io
+import math
 import sys
+from collections import Counter
 
 from common.db import fetchdicts
 
@@ -37,6 +43,17 @@ TYPE_TO_CLASS = {
     "PROTOCOL_EXPLOIT": "protocol_exploit",
     "BRUTE_FORCE": "brute_force", "CREDENTIAL_STUFFING": "brute_force", "CREDENTIAL_COMPROMISE": "brute_force",
     "RECONNAISSANCE": "port_scan", "WEB_SCAN": "port_scan", "RTSP_ROUTE_ENUM": "port_scan",
+    "POST_EXPLOITATION": "protocol_exploit", "VIDEO_STREAM_ACCESS": "brute_force",
+    "MULTI_PROTOCOL_ATTACK": "port_scan", "ICS_PROCESS_MONITORING": "port_scan",
+}
+
+# features that the detection rules look at directly. The evaluation also trains WITHOUT
+# them, to show whether the model learned behaviour or only copied the rules.
+RULE_FEATURES = {
+    "auth_attempts", "auth_success", "distinct_usernames", "distinct_passwords", "download_attempts",
+    "exec_attempts", "file_events", "http_404", "mqtt_publishes", "mqtt_wildcard_subs", "mqtt_control",
+    "rtsp_route_probes", "malformed", "state_changes", "cmd_discovery", "cmd_busybox", "ip_protocols_1h",
+    "captured_files", "captured_elf",
 }
 
 FEATURE_SQL = """
@@ -47,6 +64,7 @@ WITH s AS (
 ev AS (
     SELECT e.session_id,
            COUNT(*)                                                         AS events_total,
+           max(e.ts)                                                        AS last_ts,
            COUNT(*) FILTER (WHERE e.event_type='auth')                      AS auth_attempts,
            COUNT(*) FILTER (WHERE e.event_type='auth' AND e.success)        AS auth_success,
            COUNT(DISTINCT e.username) FILTER (WHERE e.event_type='auth')    AS distinct_usernames,
@@ -70,7 +88,16 @@ ev AS (
            COUNT(*) FILTER (WHERE e.command ~* '/tmp/|/var/tmp|/dev/shm')   AS cmd_tmp_paths,
            COUNT(*) FILTER (WHERE e.command ~* '\\m(uname|whoami|id|ps|ifconfig|netstat|cpuinfo|free|df)\\M')
                                                                             AS cmd_discovery,
-           COALESCE(avg(length(e.command)) FILTER (WHERE e.event_type='command'), 0) AS mean_cmd_len
+           COALESCE(avg(length(e.command)) FILTER (WHERE e.event_type='command'), 0) AS mean_cmd_len,
+           COALESCE(max(length(e.command)) FILTER (WHERE e.event_type='command'), 0) AS max_cmd_len,
+           COUNT(DISTINCT e.command) FILTER (WHERE e.event_type='command')  AS distinct_cmds,
+           COUNT(*) FILTER (WHERE e.command ~ '\\\\x[0-9a-fA-F]{{2}}')     AS cmd_hex_escapes,
+           COUNT(*) FILTER (WHERE e.command ~* 'base64|/dev/tcp|\\mnc\\M')    AS cmd_encoding,
+           COUNT(*) FILTER (WHERE e.command ~ '[;&|]')                      AS cmd_chained,
+           COUNT(*) FILTER (WHERE e.raw->>'exit_code' = '127')              AS cmd_not_found,
+           COALESCE(avg(length(e.payload)), 0)                              AS mean_payload_len,
+           COALESCE(max(length(e.payload)), 0)                              AS max_payload_len,
+           left(string_agg(e.command, ' ' ORDER BY e.id) FILTER (WHERE e.event_type='command'), 4000) AS cmd_text
     FROM events e JOIN s ON s.session_id = e.session_id
     GROUP BY e.session_id
 ),
@@ -80,6 +107,12 @@ gaps AS (
                  EXTRACT(EPOCH FROM e.ts - lag(e.ts) OVER (PARTITION BY e.session_id ORDER BY e.id)) AS gap
           FROM events e JOIN s ON s.session_id = e.session_id) g
     WHERE gap IS NOT NULL GROUP BY session_id
+),
+cap AS (
+    SELECT f.session_id, COUNT(*) AS captured_files, COALESCE(sum(f.size), 0) AS captured_bytes,
+           COUNT(*) FILTER (WHERE f.mime_type = 'application/x-elf') AS captured_elf
+    FROM file_captures f JOIN s ON s.session_id = f.session_id
+    GROUP BY f.session_id
 ),
 ipctx AS (
     SELECT s.session_id,
@@ -102,7 +135,7 @@ lab AS (
     GROUP BY s.session_id
 )
 SELECT s.session_id::text, s.ip, s.protocol, s.device, s.started_at,
-       EXTRACT(EPOCH FROM COALESCE(s.ended_at, NOW()) - s.started_at) AS duration_s,
+       EXTRACT(EPOCH FROM COALESCE(s.ended_at, ev.last_ts, s.started_at) - s.started_at) AS duration_s,
        COALESCE(ev.events_total, 0) AS events_total, COALESCE(ev.auth_attempts, 0) AS auth_attempts,
        COALESCE(ev.auth_success, 0) AS auth_success, COALESCE(ev.distinct_usernames, 0) AS distinct_usernames,
        COALESCE(ev.distinct_passwords, 0) AS distinct_passwords, COALESCE(ev.commands, 0) AS commands,
@@ -115,6 +148,13 @@ SELECT s.session_id::text, s.ip, s.protocol, s.device, s.started_at,
        COALESCE(ev.cmd_download, 0) AS cmd_download, COALESCE(ev.cmd_chmod, 0) AS cmd_chmod,
        COALESCE(ev.cmd_busybox, 0) AS cmd_busybox, COALESCE(ev.cmd_tmp_paths, 0) AS cmd_tmp_paths,
        COALESCE(ev.cmd_discovery, 0) AS cmd_discovery, round(COALESCE(ev.mean_cmd_len, 0)::numeric, 2) AS mean_cmd_len,
+       COALESCE(ev.max_cmd_len, 0) AS max_cmd_len, COALESCE(ev.distinct_cmds, 0) AS distinct_cmds,
+       COALESCE(ev.cmd_hex_escapes, 0) AS cmd_hex_escapes, COALESCE(ev.cmd_encoding, 0) AS cmd_encoding,
+       COALESCE(ev.cmd_chained, 0) AS cmd_chained, COALESCE(ev.cmd_not_found, 0) AS cmd_not_found,
+       round(COALESCE(ev.mean_payload_len, 0)::numeric, 2) AS mean_payload_len,
+       COALESCE(ev.max_payload_len, 0) AS max_payload_len,
+       COALESCE(cap.captured_files, 0) AS captured_files, COALESCE(cap.captured_bytes, 0) AS captured_bytes,
+       COALESCE(cap.captured_elf, 0) AS captured_elf, COALESCE(ev.cmd_text, '') AS cmd_text,
        round(COALESCE(gaps.mean_gap_s, 0)::numeric, 3) AS mean_gap_s,
        round(COALESCE(gaps.std_gap_s, 0)::numeric, 3) AS std_gap_s,
        ipctx.ip_protocols_1h, ipctx.ip_sessions_1h,
@@ -122,6 +162,7 @@ SELECT s.session_id::text, s.ip, s.protocol, s.device, s.started_at,
 FROM s
 LEFT JOIN ev ON ev.session_id = s.session_id
 LEFT JOIN gaps ON gaps.session_id = s.session_id
+LEFT JOIN cap ON cap.session_id = s.session_id
 LEFT JOIN ipctx ON ipctx.session_id = s.session_id
 LEFT JOIN lab ON lab.session_id = s.session_id
 ORDER BY s.started_at
@@ -138,9 +179,18 @@ def weak_label(attack_types):
     return "normal"
 
 
+def entropy(text):
+    """Shannon entropy (bits per character): high for encoded or binary command text."""
+    if not text:
+        return 0.0
+    n = len(text)
+    return round(-sum(c / n * math.log2(c / n) for c in Counter(text).values()), 3)
+
+
 def build_dataset(days=30, limit=200_000):
     rows = fetchdicts(FEATURE_SQL.format(days=int(days), limit=int(limit)))
     for r in rows:
+        r["cmd_entropy"] = entropy(r.pop("cmd_text", "") or "")
         r["label"] = weak_label(r.get("attack_types"))
         r["attack_types"] = ";".join(sorted(r.get("attack_types") or []))
         for k, v in list(r.items()):
@@ -160,7 +210,8 @@ def feature_names(rows):
 def to_csv(rows):
     buf = io.StringIO()
     if rows:
-        w = csv.DictWriter(buf, fieldnames=list(rows[0].keys()))
+        tail = [c for c in ("attack_types", "label", "truth") if c in rows[0]]
+        w = csv.DictWriter(buf, fieldnames=[c for c in rows[0] if c not in tail] + tail)
         w.writeheader()
         w.writerows(rows)
     return buf.getvalue()

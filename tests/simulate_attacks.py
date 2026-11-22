@@ -35,6 +35,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 
 try:
     import paramiko
@@ -379,6 +380,39 @@ def scn_benign(cfg):
     rtsp_request(cfg.rtsp_host, cfg.rtsp_port, "OPTIONS", "/", 1)
 
 
+# ML class each scenario is meant to produce (ground truth, independent of the rules)
+SCENARIO_CLASS = {
+    "scan": "port_scan", "brute": "brute_force", "stuffing": "brute_force", "payload": "malware_delivery",
+    "discovery": "protocol_exploit", "c2": "botnet_c2", "webscan": "port_scan", "ics": "botnet_c2",
+    "camera": "brute_force", "benign": "normal",
+}
+
+
+def local_ips(cfg):
+    """Addresses under which the honeypots see this machine."""
+    ips = set()
+    for host in {cfg.host, cfg.http_host, cfg.telnet_host, cfg.mqtt_host, cfg.rtsp_host}:
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect((host, 9))             # UDP connect sends nothing
+            ips.add(s.getsockname()[0])
+            s.close()
+        except OSError:
+            pass
+    return sorted(ips)
+
+
+def record_truth(cfg, name, start, end):
+    if not cfg.ground_truth:
+        return
+    row = {"scenario": name, "class": SCENARIO_CLASS[name], "seed": cfg.seed,
+           "ips": sorted(set(local_ips(cfg)) | set(cfg.seen_as or [])),
+           "start": datetime.fromtimestamp(start, timezone.utc).isoformat(),
+           "end": datetime.fromtimestamp(end, timezone.utc).isoformat()}
+    with open(cfg.ground_truth, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row) + "\n")
+
+
 SCENARIOS = {
     "scan": scn_scan, "brute": scn_brute, "stuffing": scn_stuffing, "payload": scn_payload,
     "discovery": scn_discovery, "c2": scn_c2, "webscan": scn_webscan, "ics": scn_ics,
@@ -405,6 +439,12 @@ def main():
                     help="scenario(s) to run (default: all)")
     ap.add_argument("--rounds", type=int, default=1, help="repeat the whole set N times")
     ap.add_argument("--seed", type=int, default=None)
+    ap.add_argument("--ground-truth", default=os.environ.get("GROUND_TRUTH"),
+                    help="append one JSON line per scenario run (class, source IPs, start, end)")
+    ap.add_argument("--seen-as", action="append",
+                    help="extra source IP under which the honeypot sees this machine (NAT)")
+    ap.add_argument("--gap", type=float, default=0.4,
+                    help="seconds between scenarios; HTTP sessions stay open for 300 s, so use 310 for clean labels")
     ap.add_argument("--confirm-own-honeypot", action="store_true",
                     help="acknowledge the target is a honeypot you operate")
     cfg = ap.parse_args()
@@ -433,11 +473,13 @@ def main():
         if cfg.rounds > 1:
             print(f"── round {rnd + 1}/{cfg.rounds} ──")
         for name in names:
+            start = time.time()
             try:
                 SCENARIOS[name](cfg)
             except Exception as e:
                 log(name, f"error: {e}")
-            jitter(0.2, 0.6)
+            record_truth(cfg, name, start, time.time())
+            time.sleep(cfg.gap * random.uniform(0.8, 1.2))
     print("done. Check the dashboard, then: POST /api/detect to classify immediately.")
 
 

@@ -10,6 +10,10 @@
 #  to download, or join a botnet. (DNS from the honeynet is dropped as well;
 #  container names like `db` resolve through Docker's embedded resolver.)
 #
+#  v1.0: DOCKER-USER only sees FORWARDED packets. A honeypot could still open
+#  connections to services of the Docker HOST (its gateway address, e.g. the host's
+#  sshd). A second chain, HONEYBOT-INPUT, is hooked into INPUT and drops those too.
+#
 #  v0.7: runs automatically as the `firewall` service of docker-compose.yml
 #  (network_mode: host, CAP_NET_ADMIN) and re-checks the rules every 30 s, so
 #  isolation is ON by default and survives Docker restarts. The honeypots only
@@ -23,6 +27,7 @@ set -euo pipefail
 HONEYNET="${HONEYNET_SUBNET:-172.31.66.0/24}"
 INTERNAL="${HONEYBOT_INTERNAL_SUBNETS:-${HONEYNET_SUBNET:-172.31.66.0/24} ${BACKNET_SUBNET:-172.31.67.0/24}}"
 CHAIN="DOCKER-USER"
+HOSTCHAIN="HONEYBOT-INPUT"
 TAG="honeybot-isolation"
 
 log() { echo "[firewall] $*"; }
@@ -54,6 +59,32 @@ present_rules() {
     "$IPT" -w -S "$CHAIN" 2>/dev/null | grep -c -- "$TAG" || true
 }
 
+# the DROP must come last and the host chain must be the first thing INPUT does
+host_ok() {
+    [ "$("$IPT" -w -S "$HOSTCHAIN" 2>/dev/null | grep -c -- "$TAG" || true)" -eq 3 ] &&
+        "$IPT" -w -S INPUT 2>/dev/null | grep -- "^-A INPUT" | head -1 | grep -q -- "-j $HOSTCHAIN"
+}
+
+flush_host() {
+    while "$IPT" -w -D INPUT -s "$HONEYNET" -j "$HOSTCHAIN" 2>/dev/null; do :; done
+    "$IPT" -w -F "$HOSTCHAIN" 2>/dev/null || true
+    "$IPT" -w -X "$HOSTCHAIN" 2>/dev/null || true
+}
+
+apply_host() {
+    flush_host
+    "$IPT" -w -N "$HOSTCHAIN"
+    # replies to connections the host opened (docker-proxy, health checks) stay allowed
+    "$IPT" -w -A "$HOSTCHAIN" -m conntrack --ctstate ESTABLISHED,RELATED \
+        -m comment --comment "$TAG: replies to the host" -j RETURN
+    "$IPT" -w -A "$HOSTCHAIN" -m conntrack --ctstate NEW -m limit --limit 20/min \
+        -m comment --comment "$TAG: host log" -j LOG --log-prefix "HONEYBOT-HOST-DROP " --log-level 4
+    "$IPT" -w -A "$HOSTCHAIN" -m comment --comment "$TAG: host drop" -j DROP
+    "$IPT" -w -I INPUT 1 -s "$HONEYNET" -j "$HOSTCHAIN"
+}
+
+rules_ok() { [ "$(present_rules)" -eq "$(expected_rules)" ] && host_ok; }
+
 flush_rules() {
     local r rules
     # `|| true`: no tagged rules yet is normal (grep exits 1, which pipefail/set -e would abort on)
@@ -80,7 +111,8 @@ apply_rules() {
     pos=$((pos + 1))
     "$IPT" -w -I "$CHAIN" $pos -s "$HONEYNET" \
         -m comment --comment "$TAG: drop everything else" -j DROP
-    log "outbound isolation applied for $HONEYNET via $IPT (internal: $INTERNAL)"
+    apply_host
+    log "outbound isolation applied for $HONEYNET via $IPT (internal: $INTERNAL; host protected)"
 }
 
 case "${1:-apply}" in
@@ -88,13 +120,13 @@ case "${1:-apply}" in
         need_ipt; apply_rules ;;
     ensure)      # re-apply only if rules went missing (Docker restart, manual flush …)
         need_ipt
-        if [ "$(present_rules)" -ne "$(expected_rules)" ]; then apply_rules; fi ;;
+        rules_ok || apply_rules ;;
     check)       # healthcheck: 0 = isolation active (or explicitly disabled by the operator)
         if [ "${HONEYBOT_FIREWALL:-on}" = "off" ]; then
             log "WARNING: HONEYBOT_FIREWALL=off – honeypots are NOT isolated"; exit 0
         fi
         need_ipt
-        [ "$(present_rules)" -eq "$(expected_rules)" ] ;;
+        rules_ok ;;
     loop)        # container entrypoint
         if [ "${HONEYBOT_FIREWALL:-on}" = "off" ]; then
             log "WARNING: HONEYBOT_FIREWALL=off – outbound isolation disabled by configuration"
@@ -104,9 +136,9 @@ case "${1:-apply}" in
         # rules are deliberately LEFT IN PLACE on shutdown: isolation fails closed
         while true; do sleep 30; "$0" ensure; done ;;
     status)
-        need_ipt; "$IPT" -w -L "$CHAIN" -n -v --line-numbers ;;
+        need_ipt; "$IPT" -w -L "$CHAIN" -n -v --line-numbers; "$IPT" -w -L "$HOSTCHAIN" -n -v --line-numbers ;;
     flush)
-        need_ipt; flush_rules; log "rules removed – honeypots can reach the network again" ;;
+        need_ipt; flush_rules; flush_host; log "rules removed – honeypots can reach the network again" ;;
     *)
         echo "usage: $0 {apply|ensure|check|loop|status|flush}"; exit 1 ;;
 esac

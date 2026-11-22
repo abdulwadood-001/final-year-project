@@ -18,6 +18,7 @@ Nothing here ever executes or opens a captured file other than to write it once.
 """
 
 import os
+import time
 import hashlib
 import logging
 import threading
@@ -28,6 +29,7 @@ log = logging.getLogger("capture")
 
 CAPTURE_DIR = os.environ.get("CAPTURE_DIR", "/app/captures")
 MAX_SAMPLE = int(os.environ.get("CAPTURE_MAX_BYTES", 10 * 1024 * 1024))
+MAX_TOTAL = int(os.environ.get("CAPTURE_MAX_TOTAL_BYTES", 2 * 1024 ** 3))
 MIN_SAMPLE = 16
 
 # ELF e_machine values seen in IoT malware (Mirai alone ships ~10 architectures)
@@ -84,6 +86,28 @@ def looks_interesting(data: bytes) -> bool:
     return len(data) >= 4096          # large text blobs (scripts, configs) too
 
 
+_usage = {"bytes": 0, "checked": 0.0}
+
+
+def _over_quota(extra):
+    """Total size of the quarantine volume, re-measured once a minute (several processes
+    share it). Over the quota only the hashes are recorded, so nobody can fill the disk."""
+    now = time.time()
+    if now - _usage["checked"] > 60:
+        total = 0
+        for root, _d, files in os.walk(CAPTURE_DIR):
+            for f in files:
+                try:
+                    total += os.path.getsize(os.path.join(root, f))
+                except OSError:
+                    pass
+        _usage.update(bytes=total, checked=now)
+    if _usage["bytes"] + extra > MAX_TOTAL:
+        return True
+    _usage["bytes"] += extra
+    return False
+
+
 def _write_sample(sha, data):
     sub = os.path.join(CAPTURE_DIR, sha[:2])
     path = os.path.join(sub, f"{sha}.bin")
@@ -123,7 +147,10 @@ def store(session, data, source, filename=None):
     mime, arch = sniff(data)
     path = None
     try:
-        path = _write_sample(sha, data)
+        if os.path.exists(os.path.join(CAPTURE_DIR, sha[:2], f"{sha}.bin")) or not _over_quota(len(data)):
+            path = _write_sample(sha, data)
+        else:
+            log.warning("quarantine quota reached – only the hash of %s is recorded", sha[:12])
     except OSError as e:                   # read-only FS in unit tests, disk full …
         log.warning("could not quarantine %s: %s", sha[:12], e)
     cap = dict(sha256=sha, md5=md5, size=len(data), mime_type=mime, arch=arch,

@@ -2,8 +2,8 @@
 HoneyBot-IoT — cross-session correlation, GeoIP enrichment and IOC extraction (scope M4).
 
 * attackers  : one row per source IP, aggregated across ALL sessions, protocols and devices
-* campaigns  : IPs whose credential lists overlap strongly (Jaccard >= 0.6, >= 5 pairs)
-               are grouped – the same wordlist/botnet working from several addresses
+* campaigns  : IPs whose credential lists overlap strongly (Jaccard >= 0.6 to the
+               group leader, >= 5 pairs) are grouped – the same wordlist/botnet working from several addresses
 * threat score 0-100 per IP from its detections, logins and downloads
 * iocs       : URLs, domains, IPs and SHA-256 hashes extracted from events
 """
@@ -11,6 +11,7 @@ HoneyBot-IoT — cross-session correlation, GeoIP enrichment and IOC extraction 
 import re
 import hashlib
 import logging
+from collections import Counter
 from urllib.parse import urlparse
 
 from common.db import fetchall, execute
@@ -67,43 +68,71 @@ def update_attackers():
                 (score, level, list(types), ip))
 
 
-def update_campaigns(min_pairs=5, threshold=0.6):
+def cluster(sets, threshold=0.6):
+    """Group IPs whose credential sets are similar (Jaccard >= threshold to the group's
+    leader). Leader clustering does not chain: in v0.7 A~B~C~D… ended in one group whose
+    members shared nothing. Sets are bit masks, so a comparison is one AND + popcount."""
+    bit, masks = {}, {}
+    for ip, creds in sets.items():
+        m = 0
+        for c in creds:
+            m |= 1 << bit.setdefault(c, len(bit))
+        masks[ip] = m
+    leaders, groups = [], []
+    for ip in sorted(masks, key=lambda x: (-masks[x].bit_count(), x)):
+        m, n = masks[ip], masks[ip].bit_count()
+        for i, (lm, ln) in enumerate(leaders):
+            if n < threshold * ln:            # cannot reach the threshold any more
+                continue
+            if lm == m or (lm & m).bit_count() / (lm | m).bit_count() >= threshold:
+                groups[i].append(ip)
+                break
+        else:
+            leaders.append((m, n))
+            groups.append([ip])
+    return [g for g in groups if len(g) > 1]
+
+
+def core_credentials(members, sets, share=0.6):
+    """Credential pairs used by at least `share` of the members."""
+    n = Counter(c for m in members for c in sets[m])
+    return sorted(c for c, k in n.items() if k >= share * len(members))
+
+
+def update_campaigns(min_pairs=5, threshold=0.6, max_ips=3000):
     rows = fetchall("""
         SELECT ip, array_agg(DISTINCT coalesce(username,'') || ':' || coalesce(password,''))
         FROM events WHERE event_type='auth' AND ts > NOW() - INTERVAL '7 days'
         GROUP BY ip HAVING COUNT(DISTINCT coalesce(username,'') || ':' || coalesce(password,'')) >= %s
-    """, (min_pairs,))
+        ORDER BY max(ts) DESC LIMIT %s
+    """, (min_pairs, max_ips))
     sets = {ip: set(c) for ip, c in rows}
-    ips = sorted(sets)
-    parent = {ip: ip for ip in ips}
-
-    def find(x):
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    for i, a in enumerate(ips):
-        for b in ips[i + 1:]:
-            inter = len(sets[a] & sets[b])
-            if inter and inter / len(sets[a] | sets[b]) >= threshold:
-                parent[find(a)] = find(b)
-    groups = {}
-    for ip in ips:
-        groups.setdefault(find(ip), []).append(ip)
-    for members in groups.values():
-        if len(members) < 2:
-            continue
-        common = set.intersection(*(sets[m] for m in members))
-        fp = hashlib.sha1("|".join(sorted(common)).encode(), usedforsecurity=False).hexdigest()
-        cid = "CMP-" + fp[:8].upper()
+    groups = cluster(sets, threshold)
+    if not groups:
+        return
+    # a campaign keeps its id while it grows: re-use the known campaign with which a
+    # group shares most members
+    known = {cid: set(ips or []) for cid, ips in fetchall(
+        "SELECT campaign_id, ips FROM campaigns WHERE last_seen > NOW() - INTERVAL '30 days'")}
+    used = set()
+    for members in sorted(groups, key=len, reverse=True):
+        core = core_credentials(members, sets)
+        best = max((c for c in known if c not in used), key=lambda c: len(known[c] & set(members)), default=None)
+        if best is not None and known[best] & set(members):
+            cid = best
+        else:
+            cid = "CMP-" + hashlib.sha1("|".join(core + ["#"] + sorted(members)).encode(),
+                                        usedforsecurity=False).hexdigest()[:8].upper()
+        used.add(cid)
+        fp = hashlib.sha1("|".join(core).encode(), usedforsecurity=False).hexdigest()
         execute("""
             INSERT INTO campaigns (campaign_id, fingerprint, first_seen, last_seen, ips, credentials, description)
             SELECT %s, %s, min(first_seen), max(last_seen), %s, %s, %s FROM attackers WHERE ip = ANY(%s)
             ON CONFLICT (campaign_id) DO UPDATE SET ips=EXCLUDED.ips, last_seen=EXCLUDED.last_seen,
-                   credentials=EXCLUDED.credentials, description=EXCLUDED.description
-        """, (cid, fp, members, sorted(common)[:50],
-              f"{len(members)} IPs sharing {len(common)} identical credential pairs (same wordlist/botnet)",
+                   fingerprint=EXCLUDED.fingerprint, credentials=EXCLUDED.credentials,
+                   description=EXCLUDED.description
+        """, (cid, fp, sorted(members), core[:50],
+              f"{len(members)} IPs sharing {len(core)} credential pairs (same wordlist/botnet)",
               members))
         execute("UPDATE attackers SET campaign_id=%s WHERE ip = ANY(%s)", (cid, members))
 

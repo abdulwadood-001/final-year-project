@@ -24,12 +24,15 @@ import re
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from common.db import Session
+from common.db import Session, install_shutdown_handler
 from common.state import STATE, start_heartbeat
-from common.creds import is_weak, DEFAULTS as CRED_DEFAULTS
+from common.creds import is_weak, profile
+from common.limits import ConnLimiter
 
 PORT = int(os.environ.get("RTSP_PORT", 8554))
 DEVICE = "cctv"
+LIMIT = ConnLimiter(max_per_ip=30)
+MAX_SESSION = 1800            # seconds
 REALM = "IP Camera(21AB9)"
 SERVER = "Rtsp Server/3.0"
 VALID_ROUTES = ("/cam/realmonitor", "/Streaming/Channels/101", "/Streaming/Channels/102",
@@ -73,7 +76,7 @@ def parse_auth_header(value):
 def digest_check(params, method):
     """Return the matching password from the weak list, or None."""
     user = params.get("username", "")
-    for u, p in CRED_DEFAULTS["cctv"]:
+    for u, p in profile("cctv"):
         if u != user:
             continue
         # MD5 is mandated by RTSP/HTTP Digest auth (RFC 2617); not our own secret
@@ -165,6 +168,11 @@ class RTSPConn:
             self.authed = True
         return ok
 
+    def bad_session(self, headers, required):
+        """RFC 2326 §12.37: after SETUP the client must send the Session id it was given."""
+        sid = headers.get("session", "").split(";")[0].strip()
+        return sid != self.rtsp_session if (sid or required) else False
+
     async def run(self):
         try:
             while True:
@@ -211,20 +219,26 @@ class RTSPConn:
         if method not in ("DESCRIBE", "SETUP", "PLAY", "PAUSE", "TEARDOWN",
                           "GET_PARAMETER", "SET_PARAMETER"):
             return self.reply(501, "Not Implemented", cseq)
+        base_path = path.split("/trackID")[0].rstrip("/") or "/"
+        unknown = method == "DESCRIBE" and not any(
+            base_path == r or base_path.startswith(r + "/") or (r != "/" and base_path.startswith(r))
+            for r in VALID_ROUTES)
+        if unknown:
+            # route scanners (Cameradar) probe before they log in, so record it here
+            self.s.event("rtsp_route_probe", payload=path)
         if not self.authed and not self.check_auth(method, headers):
             await asyncio.sleep(0.3)
             return self.unauthorized(cseq)
-        base_path = path.split("/trackID")[0].rstrip("/") or "/"
         if method == "DESCRIBE":
-            if not any(base_path == r or base_path.startswith(r + "/") or
-                       (r != "/" and base_path.startswith(r)) for r in VALID_ROUTES):
-                self.s.event("rtsp_route_probe", payload=path)
+            if unknown:
                 return self.reply(404, "Stream Not Found", cseq)
             sdp = SDP_TEMPLATE.format(sess=random.randint(10**9, 10**10))
             return self.reply(200, "OK", cseq, {"Content-Base": url.rstrip("/") + "/",
                                                 "Content-Type": "application/sdp",
                                                 "x-Accept-Dynamic-Rate": "1"}, sdp)
         if method == "SETUP":
+            if self.bad_session(headers, required=False):
+                return self.reply(454, "Session Not Found", cseq)
             self.rtsp_session = self.rtsp_session or f"{random.randint(10**8, 10**9)}"
             transport = headers.get("transport", "RTP/AVP;unicast;client_port=5000-5001")
             if "interleaved" in transport:
@@ -234,6 +248,11 @@ class RTSPConn:
                                  f"{random.randrange(40001, 50000, 2)};ssrc={secrets.token_hex(4).upper()}"
             return self.reply(200, "OK", cseq, {"Session": f"{self.rtsp_session};timeout=60",
                                                 "Transport": tr})
+        if method in ("PLAY", "PAUSE", "TEARDOWN"):
+            if not self.rtsp_session:
+                return self.reply(455, "Method Not Valid in This State", cseq)
+            if self.bad_session(headers, required=True):
+                return self.reply(454, "Session Not Found", cseq)
         if method == "PLAY":
             if not self.playing:
                 self.playing = True
@@ -248,10 +267,23 @@ class RTSPConn:
 
 
 async def handle(reader, writer):
-    await RTSPConn(reader, writer).run()
+    ip = (writer.get_extra_info("peername") or ("unknown", 0))[0]
+    if not LIMIT.acquire(ip):
+        c = RTSPConn(reader, writer)
+        c.s.event("rate_limited")
+        c.s.close("rate_limited")
+        writer.close()
+        return
+    try:
+        await asyncio.wait_for(RTSPConn(reader, writer).run(), timeout=MAX_SESSION)
+    except asyncio.TimeoutError:
+        pass
+    finally:
+        LIMIT.release(ip)
 
 
 async def main():
+    install_shutdown_handler()
     STATE.init_defaults()
     start_heartbeat("rtsp", port=PORT, device=DEVICE, protocol="RTSP")
     server = await asyncio.start_server(handle, "0.0.0.0", PORT, limit=32768)

@@ -26,18 +26,32 @@ import threading
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from common.db import Session
+from common.db import Session, install_shutdown_handler
 from common.state import STATE, start_heartbeat
 from common.creds import is_weak
 from common import capture
+from common.limits import ConnLimiter
 
 PORT = int(os.environ.get("MQTT_PORT", 1883))
 ALLOW_ANONYMOUS = os.environ.get("MQTT_ALLOW_ANONYMOUS", "true").lower() == "true"
 MAX_PACKET = 256 * 1024
-TELEMETRY_INTERVAL = float(os.environ.get("MQTT_TELEMETRY_INTERVAL", 5))
+TELEMETRY_INTERVAL = os.environ.get("MQTT_TELEMETRY_INTERVAL")      # overrides the device setting
+
+
+def telemetry_interval():
+    """FR-IS-01: follows the sensor's own (attacker-changeable) `interval`, default 30 s."""
+    try:
+        return min(3600.0, max(1.0, float(TELEMETRY_INTERVAL or STATE.field("sensor", "interval", "30"))))
+    except ValueError:
+        return 30.0
+
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | mqtt | %(message)s")
 log = logging.getLogger("mqtt")
+
+LIMIT = ConnLimiter(max_per_ip=30)
+CONNECT_TIMEOUT = 15            # seconds to send CONNECT
+MAX_RETAINED = 50               # attacker-retained messages kept per client
 
 CONTROL_TOPICS = ("lock/cmd", "lock/set", "sensor/config/set", "sensor/cmd", "camera/cmd")
 
@@ -203,11 +217,14 @@ SYS_TOPICS = {"$SYS/broker/version": "mosquitto version 1.4.15",
 
 
 def device_for_topic(topic):
-    if topic.startswith("lock"):
+    """Which emulated device a topic belongs to (None = not device-specific, e.g. `#`)."""
+    if topic.startswith("lock") or "SL200-" in topic:
         return "smartlock"
     if topic.startswith("camera"):
         return "cctv"
-    return "sensor"
+    if topic.startswith("sensor") or "ISN4K-" in topic:
+        return "sensor"
+    return None
 
 
 # ── control topics ─────────────────────────────────────────────────────────
@@ -248,6 +265,19 @@ class Client:
         self.connected = False
         self.s = Session("MQTT", "sensor", self.ip, self.sport, PORT)
         self.client_id = ""
+        self.device_set = False
+        self.retained = {}          # this client's own retained messages (never shown to others)
+        self.will = None
+        self.clean_exit = False
+
+    def attribute(self, topic):
+        """Device of this topic; the session row follows the first device that is touched.
+        (v0.7 stored every MQTT event – also door unlocks – as device 'sensor'.)"""
+        dev = device_for_topic(topic)
+        if dev and not self.device_set:
+            self.device_set = True
+            self.s.set_device(dev)
+        return dev or self.s.device
 
     def send(self, data):
         with self.send_lock:
@@ -257,7 +287,7 @@ class Client:
         topics = device_topics()
         sent = 0
         for flt in (filters or list(self.subs)):
-            for t, v in topics.items():
+            for t, v in {**topics, **self.retained}.items():
                 if topic_matches(flt, t):
                     self.send(publish_pkt(t, v, retain=True)); sent += 1
             if flt.startswith("$SYS"):
@@ -268,7 +298,7 @@ class Client:
 
     def telemetry_loop(self):
         while self.alive:
-            time.sleep(TELEMETRY_INTERVAL)
+            time.sleep(telemetry_interval())
             if self.alive and self.connected and self.subs:
                 try:
                     self.push_matching()
@@ -276,9 +306,8 @@ class Client:
                     return
 
     def run(self):
-        threading.Thread(target=self.telemetry_loop, daemon=True).start()
         try:
-            self.conn.settimeout(90)
+            self.conn.settimeout(CONNECT_TIMEOUT)
             # first packet MUST be CONNECT
             ptype, flags, data = read_packet(self.conn)
             if ptype != 1:
@@ -299,8 +328,10 @@ class Client:
             if not ok:
                 return
             self.connected = True
-            if c["keepalive"]:
-                self.conn.settimeout(max(c["keepalive"] * 1.5, 10))
+            if c["will_topic"]:
+                self.will = (c["will_topic"], c["will_msg"] or "")
+            threading.Thread(target=self.telemetry_loop, daemon=True).start()
+            self.conn.settimeout(min(max(c["keepalive"] * 1.5, 10), 1800) if c["keepalive"] else 300)
             while True:
                 ptype, flags, data = read_packet(self.conn)
                 if ptype == 3:
@@ -308,11 +339,13 @@ class Client:
                 elif ptype == 8:
                     pid, topics = parse_subscribe(data)
                     for t, q in topics:
-                        self.subs[t] = min(q, 1)
-                        self.s.event("mqtt_subscribe", payload=t, topic=t, qos=q,
-                                     client_id=self.client_id, target_device=device_for_topic(t))
+                        if len(self.subs) < 100:
+                            self.subs[t] = min(q, 2)
+                        dev = self.attribute(t)
+                        self.s.event("mqtt_subscribe", device=dev, payload=t, topic=t, qos=q,
+                                     client_id=self.client_id, target_device=dev)
                     log.info("%s | SUBSCRIBE %s", self.ip, [t for t, _ in topics])
-                    self.send(pkt(9, 0, struct.pack("!H", pid) + bytes(min(q, 1) for _, q in topics)))
+                    self.send(pkt(9, 0, struct.pack("!H", pid) + bytes(min(q, 2) for _, q in topics)))
                     self.push_matching([t for t, _ in topics])
                 elif ptype == 10:
                     pid, topics = parse_unsubscribe(data)
@@ -327,6 +360,7 @@ class Client:
                 elif ptype == 12:
                     self.send(pkt(13, 0))
                 elif ptype == 14:
+                    self.clean_exit = True
                     self.s.event("mqtt_disconnect", client_id=self.client_id)
                     return
                 else:
@@ -340,6 +374,13 @@ class Client:
             self.s.event("malformed", payload=f"{type(e).__name__}: {e}"[:300])
         finally:
             self.alive = False
+            if self.will and not self.clean_exit:
+                # Last Will: applied like a publish, so a will on lock/cmd really acts
+                try:
+                    self.handle_message(self.will[0], self.will[1].encode("utf-8", "replace"), 0, False,
+                                        via="mqtt-will")
+                except Exception:
+                    pass
             self.s.close()
             try:
                 self.conn.close()
@@ -348,19 +389,13 @@ class Client:
 
     def on_publish(self, flags, data):
         topic, payload_b, qos, pid, retain = parse_publish(flags, data)
-        payload = payload_b.decode("utf-8", "replace")
-        if capture.looks_interesting(payload_b):        # binary blob pushed through the broker
-            capture.store(self.s, payload_b, "mqtt_payload", filename=topic)
-        changed = None
-        if topic in CONTROL_TOPICS:
-            changed = apply_control(topic, payload, self.ip)
-        self.s.event("mqtt_publish", payload=payload[:4000], topic=topic, qos=qos, retain=retain,
-                     client_id=self.client_id, target_device=device_for_topic(topic),
-                     control=topic in CONTROL_TOPICS, state_change=changed)
-        log.info("%s | PUBLISH %s = %s%s", self.ip, topic, payload[:80],
-                 f"  -> {changed}" if changed else "")
-        if changed:
-            self.s.event("state_change", payload=json.dumps(changed), via="mqtt", topic=topic)
+        if retain and (topic in self.retained or len(self.retained) < MAX_RETAINED):
+            text = payload_b[:4096].decode("utf-8", "replace")
+            if text:
+                self.retained[topic] = text
+            else:
+                self.retained.pop(topic, None)      # empty retained payload deletes it (MQTT 3.1.1)
+        changed = self.handle_message(topic, payload_b, qos, retain)
         if qos == 1:
             self.send(pkt(4, 0, struct.pack("!H", pid)))
         elif qos == 2:
@@ -369,8 +404,39 @@ class Client:
         if changed:
             self.push_matching([f for f in self.subs])
 
+    def handle_message(self, topic, payload_b, qos, retain, via="mqtt"):
+        payload = payload_b.decode("utf-8", "replace")
+        dev = self.attribute(topic)
+        if capture.looks_interesting(payload_b):        # binary blob pushed through the broker
+            capture.store(self.s, payload_b, "mqtt_payload", filename=topic)
+        changed = None
+        if topic in CONTROL_TOPICS:
+            changed = apply_control(topic, payload, self.ip)
+        self.s.event("mqtt_publish", device=dev, payload=payload[:4000], topic=topic, qos=qos, retain=retain,
+                     client_id=self.client_id, target_device=dev, via=via,
+                     control=topic in CONTROL_TOPICS, state_change=changed)
+        log.info("%s | PUBLISH %s = %s%s", self.ip, topic, payload[:80],
+                 f"  -> {changed}" if changed else "")
+        if changed:
+            self.s.event("state_change", device=dev, payload=json.dumps(changed), via=via, topic=topic)
+        return changed
+
+
+def serve(conn, addr):
+    if not LIMIT.acquire(addr[0]):
+        s = Session("MQTT", "sensor", addr[0], addr[1], PORT)
+        s.event("rate_limited")
+        s.close("rate_limited")
+        conn.close()
+        return
+    try:
+        Client(conn, addr).run()
+    finally:
+        LIMIT.release(addr[0])
+
 
 def main():
+    install_shutdown_handler()
     STATE.init_defaults()
     start_heartbeat("mqtt", port=PORT, device="smartlock,sensor", protocol="MQTT")
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -381,7 +447,7 @@ def main():
     while True:
         try:
             c, a = s.accept()
-            threading.Thread(target=Client(c, a).run, daemon=True).start()
+            threading.Thread(target=serve, args=(c, a), daemon=True).start()
         except Exception as e:
             log.error(e)
 

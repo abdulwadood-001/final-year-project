@@ -14,6 +14,7 @@ LLM threat narrator (scope M8-FE-3) will replace it at the 100% milestone.
 """
 
 import io
+from xml.sax.saxutils import escape
 import os
 import logging
 from datetime import datetime, timezone
@@ -154,7 +155,8 @@ def render_pdf(r):
     teal = colors.HexColor("#0f766e")
 
     def table(rows, widths, header=True):
-        rows = [[Paragraph(str(c) if c is not None else "–", small) for c in row] for row in rows]
+        # attacker text is data, not ReportLab markup: an unescaped "<b" broke the whole PDF
+        rows = [[Paragraph(escape(str(c)) if c is not None else "–", small) for c in row] for row in rows]
         tb = Table(rows, colWidths=widths, repeatRows=1 if header else 0)
         style = [("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#cbd5e1")),
                  ("VALIGN", (0, 0), (-1, -1), "TOP")]
@@ -166,7 +168,7 @@ def render_pdf(r):
     story = [Paragraph("HoneyBot-IoT — Threat Summary Report", h1),
              Paragraph(f"Window: last {r['window_hours']} hours &nbsp;·&nbsp; generated {r['generated_at']} UTC",
                        small), Spacer(1, 6),
-             Paragraph("Analyst summary", h2), Paragraph(r["summary"], body), Spacer(1, 6)]
+             Paragraph("Analyst summary", h2), Paragraph(escape(r["summary"]), body), Spacer(1, 6)]
 
     t = r["totals"]
     story += [Paragraph("Key figures", h2), table([
@@ -268,7 +270,7 @@ def maybe_send_daily(now=None):
         pdf = render_pdf(r)
         status, err = notifier.send_email(
             f"[HoneyBot-IoT] {name} threat report — {today}",
-            f"<p>{r['summary']}</p><p>The full report is attached as PDF.</p>", r["summary"],
+            f"<p>{escape(r['summary'])}</p><p>The full report is attached as PDF.</p>", r["summary"],
             attachments=[(f"honeybot-{name}-report-{today}.pdf", pdf, "application/pdf")])
         execute("""INSERT INTO alerts (ip, attack_type, severity, channel, status, message, error)
                    VALUES (%s,%s,%s,%s,%s,%s,%s)""",

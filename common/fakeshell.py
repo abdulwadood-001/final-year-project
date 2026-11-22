@@ -21,9 +21,15 @@ from datetime import datetime, timezone
 
 from common.state import STATE
 from common import capture
+from common.limits import safe_grep
 
 URL_RE = re.compile(r"""((?:https?|ftp|tftp)://[^\s'";|&<>`)]+)""", re.I)
 HOST_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
+
+MAX_LINE = 8192                 # longest command line that is interpreted
+MAX_FS_BYTES = 4 * 1024 * 1024  # attacker-written bytes per connection ("No space left on device")
+MAX_DEPTH = 4                   # nested `sh -c` / scripts
+MAX_STEPS = 200                 # commands executed for one input line (scripts included)
 
 BIN_NAMES = ("ash busybox cat chmod chown cp date dd df dmesg echo egrep false grep gunzip "
              "gzip hostname kill ln login ls mkdir mknod mount mv netstat nproc ping ps pwd "
@@ -72,7 +78,7 @@ def _ts():
 
 
 class FakeShell:
-    def __init__(self, device, session=None, user="root", state=STATE):
+    def __init__(self, device, session=None, user="root", state=STATE, parent=None):
         self.device = device
         self.p = PROFILES[device]
         self.session = session
@@ -89,7 +95,15 @@ class FakeShell:
         self._line = ""                 # command line currently being executed
         self._urls_logged = set()       # URLs already logged for the current line
         self._dirty = set()             # files the attacker wrote (candidates for capture)
-        self._build_fs()
+        self._quota = {"used": 0}       # bytes written by the attacker
+        self._depth = self._steps = 0
+        self._rc = self._last_rc = 0    # exit code of the running / previous command ($?)
+        if parent is not None:
+            # another channel of the same SSH connection: one machine, one filesystem
+            self.dirs, self.files, self.dynamic = parent.dirs, parent.files, parent.dynamic
+            self._execs, self._dirty, self._quota = parent._execs, parent._dirty, parent._quota
+        else:
+            self._build_fs()
 
     # ── filesystem ─────────────────────────────────────────────────────────
     def _build_fs(self):
@@ -220,31 +234,99 @@ class FakeShell:
     # ── main entry ─────────────────────────────────────────────────────────
     def run(self, line):
         """Execute one input line.  Returns (output, should_exit)."""
-        line = line.strip()
+        line = line.strip()[:MAX_LINE]
         if not line:
             return "", False
         self.history.append(line)
         self._line, self._urls_logged = line, set()
+        self._depth = self._steps = 0
         for url in URL_RE.findall(line):
             self._log_download(url)
-        out, exit_ = [], False
-        last_ok = True
+        result, _ok, exit_ = self._chain(line)
+        if self.session is not None:
+            self.session.command(line, output=result, exit_code=self._rc)
+        return result, exit_
+
+    def _chain(self, line):
+        """Run `a; b && c || d`. Returns (output, ok, should_exit)."""
+        out, exit_, last_ok = [], False, True
         for op, segment in self._split_chain(line):
             if op == "&&" and not last_ok:
                 continue
             if op == "||" and last_ok:
                 continue
-            text, ok, ex = self._pipeline(segment)
-            last_ok = ok
+            self._steps += 1
+            if self._steps > MAX_STEPS:
+                break
+            text, last_ok, exit_ = self._pipeline(segment)
             if text:
                 out.append(text)
-            if ex:
-                exit_ = True
+            if exit_:
                 break
-        result = "\n".join(o.rstrip("\n") for o in out if o is not None)
-        if self.session is not None:
-            self.session.command(line, output=result)
-        return result, exit_
+        return "\n".join(o.rstrip("\n") for o in out if o is not None), last_ok, exit_
+
+    def _subshell(self, text):
+        """`sh -c "…"`, `sh script`, `… | sh`: run the text like a real shell would."""
+        if self._depth >= MAX_DEPTH:
+            return "", True
+        self._depth += 1
+        cwd = self.cwd
+        try:
+            out, ok = [], True
+            for ln in text.splitlines():
+                ln = ln.strip()
+                if not ln or ln.startswith("#"):
+                    continue
+                for url in URL_RE.findall(ln):
+                    self._log_download(url)
+                res, ok, ex = self._chain(ln[:MAX_LINE])
+                if res:
+                    out.append(res)
+                if ex or self._steps > MAX_STEPS:
+                    break
+            return "\n".join(out), ok
+        finally:
+            self._depth -= 1
+            self.cwd = cwd              # a child process cannot change our directory
+
+    def _run_script(self, path):
+        """Execute an attacker-written text script; binaries are only recorded."""
+        content = self._read(path) or ""
+        if path not in self._dirty and path not in self._scripts():
+            return "", True
+        if any(ord(c) < 9 for c in content[:512]):
+            return None                 # binary
+        return self._subshell(content)
+
+    def _scripts(self):
+        return self._quota.setdefault("scripts", set())
+
+    @staticmethod
+    def _split_pipes(segment):
+        """Split on `|` outside quotes."""
+        parts, cur, quote, esc = [], "", None, False
+        for c in segment:
+            if esc:
+                cur += c
+                esc = False
+                continue
+            if c == "\\" and quote != "'":
+                esc = True
+                cur += c
+            elif quote:
+                cur += c
+                if c == quote:
+                    quote = None
+            elif c in "'\"":
+                quote = c
+                cur += c
+            elif c == "|":
+                parts.append(cur)
+                cur = ""
+            else:
+                cur += c
+        parts.append(cur)
+        return [p.strip() for p in parts if p.strip()]
 
     @staticmethod
     def _split_chain(line):
@@ -272,7 +354,7 @@ class FakeShell:
         return [(o, s.strip()) for o, s in parts if s.strip()]
 
     def _pipeline(self, segment):
-        stages = [s.strip() for s in re.split(r"(?<!\|)\|(?!\|)", segment) if s.strip()]
+        stages = self._split_pipes(segment)
         data, ok, ex = None, True, False
         for i, st in enumerate(stages):
             data, ok, ex = self._simple(st, stdin=data if i else None)
@@ -281,14 +363,27 @@ class FakeShell:
         return data or "", ok, ex
 
     def _simple(self, cmdline, stdin=None):
+        self._last_rc, self._rc = self._rc, 0
+        res = self._simple_inner(cmdline, stdin)
+        if not res[1] and not self._rc:
+            self._rc = 1
+        return res
+
+    def _simple_inner(self, cmdline, stdin=None):
         # redirections (strip trailing  >file  >>file  2>&1  >/dev/null ...)
         redirect, append, discard = None, False, False
-        while True:
-            m = re.search(r"(\d?)(>>?)\s*(&?\S+)\s*$", cmdline)
-            if not m or cmdline[:m.start()].count("'") % 2 or cmdline[:m.start()].count('"') % 2:
+        for _ in range(8):
+            cmdline = cmdline.rstrip()
+            cut = cmdline.rfind(">")
+            # only the tail after the last ">" is matched, so this stays linear
+            m = re.search(r"(\d?)(>>?)\s*(&?\S+)$", cmdline[max(0, cut - 2):]) if cut >= 0 else None
+            if m is None:
+                break
+            start = len(cmdline) - len(m.group(0))
+            if cmdline[:start].count("'") % 2 or cmdline[:start].count('"') % 2:
                 break
             fd, op, target = m.groups()
-            cmdline = cmdline[:m.start()].rstrip()
+            cmdline = cmdline[:start].rstrip()
             if fd in ("", "1") and target == "/dev/null":
                 discard = True
             elif fd in ("", "1") and not target.startswith("&"):
@@ -309,6 +404,7 @@ class FakeShell:
         args = argv[1:]
         if name == "busybox" and args:
             if args[0].isupper() or args[0] not in self._known():
+                self._rc = 127
                 return f"{args[0]}: applet not found", False, False
             name, args = args[0], args[1:]
         handler = getattr(self, f"c_{name.replace('-', '_').replace('.', '_')}", None)
@@ -316,6 +412,7 @@ class FakeShell:
             handler = self.c__exec
             args = argv
         if handler is None:
+            self._rc = 127
             return self._not_found(argv[0]), False, False
         try:
             res = handler(args, stdin)
@@ -347,6 +444,9 @@ class FakeShell:
             return
         if p.startswith("/proc") or p.startswith("/sys"):
             return
+        if self._quota["used"] + len(content) > MAX_FS_BYTES:
+            return                      # tmpfs full, like a real device
+        self._quota["used"] += len(content)
         new = (self.files.get(p, "") if append else "") + content
         self.files[p] = new
         self._dirty.add(p)
@@ -355,16 +455,19 @@ class FakeShell:
                   sha256=hashlib.sha256(data).hexdigest(), append=append)
 
     # ── malware capture ────────────────────────────────────────────────────
-    def capture_file(self, path, source="shell_write"):
-        """Quarantine an attacker-written file (see common/capture.py)."""
+    def capture_file(self, path, source="shell_write", force=False):
+        """Quarantine an attacker-written file (see common/capture.py).
+        force=True: the attacker is executing it, keep it even if it looks harmless."""
         if path not in self._dirty:
             return None
         content = self.files.get(path)
         if content is None:
             return None
         data = content.encode("latin-1", "replace")
-        if not (capture.looks_interesting(data) or (path in self._execs and len(data) >= capture.MIN_SAMPLE)):
+        if not (capture.looks_interesting(data)
+                or ((force or path in self._execs) and len(data) >= capture.MIN_SAMPLE)):
             return None
+        self._scripts().add(path)
         self._dirty.discard(path)
         return capture.store(self.session, data, source, filename=path)
 
@@ -381,7 +484,12 @@ class FakeShell:
         p = self._abs(path)
         if posixpath.dirname(p) not in self.dirs:
             p = posixpath.join(self.cwd, posixpath.basename(p))
-        self.files[p] = data.decode("latin-1")
+        if self._quota["used"] + len(data) <= MAX_FS_BYTES:
+            self._quota["used"] += len(data)
+            self.files[p] = data.decode("latin-1")
+        else:
+            self.files[p] = data[:4096].decode("latin-1")     # the sample itself is captured in full
+        self._scripts().add(p)
         return p
 
     # ── commands ───────────────────────────────────────────────────────────
@@ -401,10 +509,23 @@ class FakeShell:
     def c_shell(self, a, i=None): return ""
     def c_sh(self, a, i=None):
         if a and a[0] == "-c" and len(a) > 1:
-            return self._pipeline(a[1])[0]
+            return self._subshell(a[1])
+        files = [x for x in a if not x.startswith("-")]
+        if files:                         # sh script.sh – how droppers usually start
+            p = self._abs(files[0])
+            if not self._exists(p) or p in self.dirs:
+                self._rc = 127
+                return f"sh: can't open '{files[0]}'", False
+            self._log("exec_attempt", payload=p, path=p, args=" ".join(a)[:300], via="sh")
+            self.capture_file(p, force=True)
+            return self._run_script(p) or ("", True)
+        if i is not None:                 # wget -O- … | sh
+            self._log("exec_attempt", payload="(stdin)", path="(stdin)", via="pipe")
+            return self._subshell(i)
         return ""
     c_ash = c_sh
     c_bash = c_sh
+    c_source = c_sh
     c_linuxshell = c_shell
     def c_cd(self, a, i=None):
         target = self._abs(a[0] if a else self.home)
@@ -453,14 +574,41 @@ class FakeShell:
             if "e" in a[0]: interp = True
             a = a[1:]
         s = " ".join(a)
+        s = s.replace("$?", str(self._last_rc))
         s = re.sub(r"\$(\w+)", lambda m: self.env.get(m.group(1), ""), s)
         if interp:
-            try:
-                s = s.encode("latin-1", "backslashreplace").decode("unicode_escape")
-            except Exception:
-                pass
+            s = self._unescape(s)
         return s + ("\n" if newline else "")
-    c_printf = c_echo
+
+    @staticmethod
+    def _unescape(s):
+        """Backslash escapes of echo -e / printf: \\n \\t \\xHH \\NNN (octal)."""
+        def sub(m):
+            t = m.group(1)
+            if t[0] == "x":
+                return chr(int(t[1:], 16))
+            if t[0] in "01234567":
+                return chr(int(t, 8) & 0xFF)
+            return {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", "a": "\a", "b": "\b",
+                    "f": "\f", "v": "\v", "e": "\x1b", '"': '"'}.get(t, "\\" + t)
+        return re.sub(r"\\(x[0-9a-fA-F]{1,2}|[0-7]{1,4}|.)", sub, s, flags=re.S)
+
+    def c_printf(self, a, i=None):
+        """printf never adds a newline and always interprets escapes; bots drop binaries with it."""
+        if not a:
+            return "printf: usage: printf FORMAT [ARG]...", False
+        fmt, args = self._unescape(a[0]), list(a[1:])
+
+        def conv(m):
+            if m.group(0) == "%%":
+                return "%"
+            arg = args.pop(0) if args else ""
+            if m.group(1) == "b":
+                return self._unescape(arg)
+            if m.group(1) in "di":
+                return arg if re.fullmatch(r"-?\d+", arg) else "0"
+            return arg
+        return re.sub(r"%%|%([sdib])", conv, fmt)
 
     def c_export(self, a, i=None):
         for x in a:
@@ -558,11 +706,7 @@ class FakeShell:
             return "Usage: grep [-HhnlLoqvsriwFE] PATTERN [FILE]...", False
         pat, files = rest[0], rest[1:]
         data = self.c_cat(files) if files else (i or "")
-        try:
-            rx = re.compile(pat, re.I if "i" in flags else 0)
-        except re.error:
-            rx = re.compile(re.escape(pat))
-        lines = [l for l in data.splitlines() if bool(rx.search(l)) != ("v" in flags)]
+        lines = safe_grep(pat, data, ignore_case="i" in flags, invert="v" in flags)
         if "c" in flags:
             return str(len(lines))
         return "\n".join(lines), bool(lines)
@@ -592,6 +736,8 @@ class FakeShell:
                 continue
             p = self._abs(f)
             if p in self.files and not p.startswith(("/bin", "/sbin", "/usr")):
+                self.capture_file(p)         # bots delete their dropper: keep it first
+                self._dirty.discard(p)
                 self.files.pop(p, None)
             elif p in self.dirs and "-rf" in a and p not in ("/", "/tmp", "/root"):
                 self.dirs.discard(p)
@@ -604,7 +750,12 @@ class FakeShell:
             dst = self._abs(a[1])
             if dst in self.dirs:
                 dst = posixpath.join(dst, posixpath.basename(a[0]))
-            self.files[dst] = self._read(self._abs(a[0])) or ""
+            src = self._abs(a[0])
+            self.files[dst] = self._read(src) or ""
+            if src in self._dirty or src in self._scripts():
+                self._scripts().add(dst)
+            if src in self._execs:
+                self._execs.add(dst)
             return ""
         return f"cp: can't stat '{a[0] if a else ''}': No such file or directory", False
 
@@ -631,8 +782,11 @@ class FakeShell:
         if p not in getattr(self, "_execs", set()) and not p.startswith(("/bin", "/sbin", "/usr")):
             return f"-sh: {a[0]}: Permission denied", False
         self._log("exec_attempt", payload=p, path=p, args=" ".join(a[1:])[:300])
-        self.capture_file(p)              # the attacker is running it: keep the sample now
+        ran = self._run_script(p)         # text scripts behave like scripts
+        self.capture_file(p, force=True)  # the attacker is running it: keep the sample now
         content = self._read(p) or ""
+        if ran is not None and (ran[0] or content.startswith(("#!", "# ")) or p in self._scripts()):
+            return ran
         if content.startswith("#!") or content.startswith("cd ") or "wget" in content:
             return ""
         return random.choice(["Illegal instruction", "Segmentation fault", ""])

@@ -339,6 +339,9 @@ services:
     image: honeybot/attacker:1.0
     profiles: ["sim"]
     networks: [honeynet]
+    environment:
+      GROUND_TRUTH: /gt/ground_truth.jsonl      # independent labels for ml/ground_truth.py
+    volumes: ["./ml/data:/gt"]
     command: ["--confirm-own-honeypot", "--host", "ssh_honeypot", "--http-host", "http_honeypot",
               "--mqtt-host", "mqtt_honeypot", "--telnet-host", "telnet_honeypot",
               "--rtsp-host", "rtsp_honeypot"]

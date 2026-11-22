@@ -460,6 +460,12 @@ def search(q: str = Query(..., min_length=2), limit: int = Query(100, le=1000)):
         ORDER BY ts DESC LIMIT %s""", (q, q, q, q, limit)))
 
 
+def csv_safe(v):
+    """Spreadsheets execute cells that start with = + - @ (CSV/formula injection), and these
+    cells come straight from attackers. A leading apostrophe makes them plain text."""
+    return "'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+
+
 @app.get("/api/export/events.csv")
 def export_csv(hours: int = Query(24, le=24 * 90)):
     rows = fetchall(f"""SELECT ts, session_id, ip, src_port, device, protocol, event_type, username, password,
@@ -469,7 +475,7 @@ def export_csv(hours: int = Query(24, le=24 * 90)):
     w = csv.writer(buf)
     w.writerow(["ts", "session_id", "ip", "src_port", "device", "protocol", "event_type", "username",
                 "password", "success", "command", "payload"])
-    w.writerows(rows)
+    w.writerows([csv_safe(c) for c in row] for row in rows)
     buf.seek(0)
     return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
                              headers={"Content-Disposition": "attachment; filename=honeybot_events.csv"})

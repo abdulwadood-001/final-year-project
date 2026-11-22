@@ -17,8 +17,10 @@ dashboard / alerting can react in real time.
 """
 
 import os
+import sys
 import json
 import time
+import signal
 import uuid
 import queue
 import logging
@@ -50,6 +52,14 @@ def _getconn(pool, wait=10.0):
             if time.time() > end:
                 raise
             time.sleep(0.05)
+
+
+def _rollback(conn):
+    """After a database restart the pooled connection is dead and rollback() itself raises."""
+    try:
+        conn.rollback()
+    except Exception:
+        pass
 
 
 # ── Connection pool / simple query helpers (used by API + intel engine) ─────
@@ -85,7 +95,7 @@ def execute(query, params=(), fetch=False):
         conn.commit()
         return rows if fetch else None
     except Exception as e:
-        conn.rollback()
+        _rollback(conn)
         log.error("DB error: %s | %s", e, query.strip().splitlines()[0][:80])
         return [] if fetch else None
     finally:
@@ -106,7 +116,7 @@ def fetchdicts(query, params=()):
         conn.commit()
         return rows
     except Exception as e:
-        conn.rollback()
+        _rollback(conn)
         log.error("DB error: %s", e)
         return []
     finally:
@@ -141,9 +151,108 @@ def _now():
     return datetime.now(timezone.utc)
 
 
+# ── outage spool (NFR-R-03: log data must not be lost) ──────────────────────
+# v0.7 dropped queued rows after five failed flushes (about 15 s of database outage).
+# Now they go to a file on the data volume and are replayed, in order, once the
+# database answers again. Nothing overtakes the spool, so a session row is always
+# written before its events.
+SPOOL_DIR = os.environ.get("SPOOL_DIR", "")
+SPOOL_MAX = int(os.environ.get("SPOOL_MAX_BYTES", 200 * 1024 * 1024))
+FLUSH_ATTEMPTS = 3
+_write_lock = threading.RLock()        # writer thread vs. shutdown handler
+_spool_full_logged = False
+
+
+def _spool_name():
+    # one file per service, not per process id: a restarted container finds its own file
+    name = os.path.splitext(os.path.basename(sys.argv[0] or "main"))[0] or "main"
+    return os.path.join(SPOOL_DIR, f"{name}.jsonl")
+
+
+def _spooled():
+    return bool(SPOOL_DIR) and os.path.exists(_spool_name()) and os.path.getsize(_spool_name()) > 0
+
+
+def _spool(batch):
+    """Append rows to the spool file. Returns how many were kept."""
+    global _spool_full_logged
+    if not SPOOL_DIR:
+        log.error("dropped %d rows (database down, no SPOOL_DIR)", len(batch))
+        return 0
+    try:
+        os.makedirs(SPOOL_DIR, exist_ok=True)
+        path = _spool_name()
+        if os.path.exists(path) and os.path.getsize(path) > SPOOL_MAX:
+            if not _spool_full_logged:
+                log.error("spool is full (%d bytes) – dropping rows", SPOOL_MAX)
+                _spool_full_logged = True
+            return 0
+        with open(path, "a", encoding="utf-8") as f:
+            for kind, sql, params in batch:
+                f.write(json.dumps([kind, sql, params], default=lambda o: o.isoformat()
+                                   if hasattr(o, "isoformat") else str(o)) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        return len(batch)
+    except OSError as e:
+        log.error("spool write failed, %d rows lost: %s", len(batch), e)
+        return 0
+
+
+def _replay():
+    """Write spooled rows to the database. True when nothing is left in the spool."""
+    global _spool_full_logged
+    if not _spooled():
+        return True
+    path = _spool_name()
+    with open(path, encoding="utf-8") as f:
+        lines = f.readlines()
+    done = 0
+    try:
+        while done < len(lines):
+            batch = []
+            for ln in lines[done:done + 200]:
+                try:
+                    batch.append(tuple(json.loads(ln)))
+                except ValueError:
+                    pass                # half-written last line after a power cut
+            _flush(batch)
+            done += 200
+    finally:
+        rest = lines[done:] if done < len(lines) else []
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.writelines(rest)
+        os.replace(tmp, path)
+    _spool_full_logged = False
+    log.info("replayed %d spooled rows", len(lines))
+    return True
+
+
+def _persist(batch):
+    with _write_lock:
+        for attempt in range(FLUSH_ATTEMPTS):
+            try:
+                _replay()
+                if batch:
+                    _flush(batch)
+                return
+            except Exception as e:
+                log.error("writer flush failed (%d/%d): %s", attempt + 1, FLUSH_ATTEMPTS, e)
+                if attempt + 1 < FLUSH_ATTEMPTS:
+                    time.sleep(1 + attempt)
+        if batch and _spool(batch):
+            log.warning("database unreachable – %d rows spooled to disk", len(batch))
+
+
 def _writer():
     while True:
-        item = _q.get()
+        try:
+            item = _q.get(timeout=10)
+        except queue.Empty:
+            if _spooled():              # idle: try again to empty the spool
+                _persist([])
+            continue
         batch = [item]
         try:
             while len(batch) < 200:
@@ -151,18 +260,35 @@ def _writer():
         except queue.Empty:
             pass
         try:
-            for _attempt in range(5):
-                try:
-                    _flush(batch)
-                    break
-                except Exception as e:  # DB down – retry with back-off, then drop
-                    log.error("writer flush failed (%d/5): %s", _attempt + 1, e)
-                    time.sleep(1 + _attempt)
-            else:
-                log.error("dropped %d queued rows after 5 failed flushes", len(batch))
+            _persist(batch)
+        except Exception as e:
+            log.error("writer error: %s", e)
         finally:
             for _ in batch:
                 _q.task_done()
+
+
+def _drain_to_spool():
+    batch = []
+    try:
+        while True:
+            batch.append(_q.get_nowait())
+    except queue.Empty:
+        pass
+    if batch:
+        _spool(batch)
+        for _ in batch:
+            _q.task_done()
+
+
+def install_shutdown_handler(timeout=6.0):
+    """`docker stop` sends SIGTERM: write what is queued, spool the rest, then exit."""
+    def stop(_sig, _frm):
+        flush(timeout)
+        if _q.unfinished_tasks:
+            _drain_to_spool()
+        os._exit(0)
+    signal.signal(signal.SIGTERM, stop)
 
 
 def _flush(batch):
@@ -175,12 +301,14 @@ def _flush(batch):
                     cur.execute("SAVEPOINT sp")
                     cur.execute(sql, params)
                     cur.execute("RELEASE SAVEPOINT sp")
+                except (psycopg2.OperationalError, psycopg2.InterfaceError):
+                    raise               # connection lost: the whole batch is retried / spooled
                 except Exception as e:
                     cur.execute("ROLLBACK TO SAVEPOINT sp")
                     log.error("write %s failed: %s", kind, e)
         conn.commit()
     except Exception:
-        conn.rollback()
+        _rollback(conn)
         raise
     finally:
         pool.putconn(conn)
@@ -242,15 +370,17 @@ def _json(obj):
 # ── Public logging API ──────────────────────────────────────────────────────
 
 def log_event(session, event_type, username=None, password=None, success=None,
-              command=None, payload=None, **raw):
-    """Write one event row for `session` (a Session object)."""
+              command=None, payload=None, device=None, **raw):
+    """Write one event row for `session` (a Session object). `device` overrides the
+    session's device for protocols that serve several devices (MQTT)."""
     ts = _now()
+    device = device or session.device
     raw_json = _json(raw)
     _enqueue("event", """
         INSERT INTO events (ts, session_id, ip, src_port, device, protocol, event_type,
                             username, password, success, command, payload, raw)
         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)
-    """, (ts, session.id, session.ip, session.src_port, session.device, session.protocol,
+    """, (ts, session.id, session.ip, session.src_port, device, session.protocol,
           event_type, _clip(username, 256), _clip(password, 256), success,
           _clip(command), _clip(payload), raw_json))
 
@@ -261,7 +391,7 @@ def log_event(session, event_type, username=None, password=None, success=None,
             # can prepend WebSocket events to its live feed without re-fetching
             r.publish("honeybot:events", _json({
                 "ts": ts.isoformat(), "session_id": session.id, "ip": session.ip,
-                "device": session.device, "protocol": session.protocol,
+                "device": device, "protocol": session.protocol,
                 "event_type": event_type, "username": _clip(username, 256),
                 "password": _clip(password, 256), "success": success,
                 "command": _clip(command, 160), "payload": _clip(payload, 120),
@@ -327,6 +457,10 @@ class Session:
     def set_client_version(self, version):
         _enqueue("session_upd", "UPDATE sessions SET client_version=%s WHERE session_id=%s",
                  (_clip(version, 200), self.id))
+
+    def set_device(self, device):
+        self.device = device
+        _enqueue("session_upd", "UPDATE sessions SET device=%s WHERE session_id=%s", (device, self.id))
 
     def close(self, reason="closed"):
         if self.closed:
