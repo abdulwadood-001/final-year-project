@@ -9,3 +9,6 @@ backups
 captures
 pcap
 *.log
+ml/data
+.venv
+tests/__pycache__

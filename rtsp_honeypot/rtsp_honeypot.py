@@ -30,6 +30,7 @@ from common.creds import is_weak, profile
 from common.limits import ConnLimiter
 
 PORT = int(os.environ.get("RTSP_PORT", 8554))
+BIND = os.environ.get("HONEYPOT_BIND", "0.0.0.0")      # set 127.0.0.1 for local testing
 DEVICE = "cctv"
 LIMIT = ConnLimiter(max_per_ip=30)
 MAX_SESSION = 1800            # seconds
@@ -286,7 +287,7 @@ async def main():
     install_shutdown_handler()
     STATE.init_defaults()
     start_heartbeat("rtsp", port=PORT, device=DEVICE, protocol="RTSP")
-    server = await asyncio.start_server(handle, "0.0.0.0", PORT, limit=32768)
+    server = await asyncio.start_server(handle, BIND, PORT, limit=32768)
     log.info("RTSP honeypot (CCTV) listening on :%d", PORT)
     async with server:
         await server.serve_forever()

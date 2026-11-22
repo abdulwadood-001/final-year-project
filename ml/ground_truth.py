@@ -46,7 +46,11 @@ def label_sessions(runs, session_events, slack_s=2.0):
     votes = defaultdict(Counter)
     for sid, ip, ts in session_events:
         ts = _ts(ts)
-        hits = {r["class"] for r in by_ip.get(ip, ())
+        # exactly inside a run beats "a moment before/after it" (events are written with a
+        # small delay, e.g. the disconnect of the last connection)
+        runs_here = by_ip.get(ip, ())
+        hits = {r["class"] for r in runs_here if r["start"] <= ts <= r["end"]} or \
+               {r["class"] for r in runs_here
                 if (r["start"] - ts).total_seconds() <= slack_s and (ts - r["end"]).total_seconds() <= slack_s}
         if len(hits) == 1:
             votes[str(sid)][hits.pop()] += 1

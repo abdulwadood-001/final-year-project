@@ -16,7 +16,8 @@ Every scenario is tagged with the ML class it is meant to produce:
     c2       MQTT broker misuse + control-topic messages   -> BOTNET_C2 / ICS_UNAUTHORIZED_COMMAND
     webscan  requests for common scanner paths             -> WEB_SCAN / PROTOCOL_EXPLOIT
     ics      change a sensor threshold / unlock the lock   -> ICS_UNAUTHORIZED_COMMAND
-    camera   enumerate RTSP stream paths, then log in       -> RTSP_ROUTE_ENUM / VIDEO_STREAM_ACCESS
+    camera   enumerate RTSP stream paths                    -> RTSP_ROUTE_ENUM
+    stream   log in to the camera and open the stream       -> VIDEO_STREAM_ACCESS
     benign   one connection, banner, disconnect            -> NORMAL
 
 Timing, credential order and source ports are randomised with --seed so runs
@@ -343,7 +344,7 @@ def scn_ics(cfg):
 
 
 def scn_camera(cfg):
-    log("camera", "RTSP stream-path enumeration + Digest login + stream open")
+    log("camera", "RTSP stream-path enumeration (Cameradar style)")
     auth = "Authorization: Basic " + base64.b64encode(b"admin:admin").decode() + "\r\n"
     # Cameradar-style path brute force (several non-existent routes -> RTSP_ROUTE_ENUM)
     routes = ["/cam/realmonitor", "/stream1", "/live", "/onvif1",
@@ -351,17 +352,24 @@ def scn_camera(cfg):
     for i, r in enumerate(routes):
         rtsp_request(cfg.rtsp_host, cfg.rtsp_port, "DESCRIBE", r, i + 1, auth)
         jitter(0.05, 0.2)
+
+
+def scn_stream(cfg):
+    log("stream", "camera login with default credentials + stream open")
+    auth = "Authorization: Basic " + base64.b64encode(b"admin:admin").decode() + "\r\n"
     # open a real stream on a valid route with default creds -> VIDEO_STREAM_ACCESS
     try:
         s = socket.create_connection((cfg.rtsp_host, cfg.rtsp_port), timeout=5)
         s.settimeout(5)
         url = f"rtsp://{cfg.rtsp_host}:{cfg.rtsp_port}/cam/realmonitor"
-        def send(method, extra="", cseq=[1]):
-            s.sendall(f"{method} {url} RTSP/1.0\r\nCSeq: {cseq[0]}\r\n{auth}{extra}\r\n".encode())
+        cseq = [1]
+
+        def send(method, extra="", track=""):
+            s.sendall(f"{method} {url}{track} RTSP/1.0\r\nCSeq: {cseq[0]}\r\n{auth}{extra}\r\n".encode())
             cseq[0] += 1
             return s.recv(2048).decode("utf-8", "replace")
         send("DESCRIBE")
-        setup = send("SETUP/trackID=0", "Transport: RTP/AVP;unicast;client_port=5000-5001\r\n")
+        setup = send("SETUP", "Transport: RTP/AVP;unicast;client_port=5000-5001\r\n", track="/trackID=0")
         sess = ""
         for ln in setup.splitlines():
             if ln.lower().startswith("session:"):
@@ -369,9 +377,9 @@ def scn_camera(cfg):
         send("PLAY", f"Session: {sess}\r\n")
         send("TEARDOWN", f"Session: {sess}\r\n")
         s.close()
-        log("camera", "stream opened and torn down")
+        log("stream", "stream opened and torn down")
     except Exception as e:
-        log("camera", f"stream error: {e}")
+        log("stream", f"stream error: {e}")
 
 
 def scn_benign(cfg):
@@ -384,7 +392,7 @@ def scn_benign(cfg):
 SCENARIO_CLASS = {
     "scan": "port_scan", "brute": "brute_force", "stuffing": "brute_force", "payload": "malware_delivery",
     "discovery": "protocol_exploit", "c2": "botnet_c2", "webscan": "port_scan", "ics": "botnet_c2",
-    "camera": "brute_force", "benign": "normal",
+    "camera": "port_scan", "stream": "brute_force", "benign": "normal",
 }
 
 
@@ -416,7 +424,7 @@ def record_truth(cfg, name, start, end):
 SCENARIOS = {
     "scan": scn_scan, "brute": scn_brute, "stuffing": scn_stuffing, "payload": scn_payload,
     "discovery": scn_discovery, "c2": scn_c2, "webscan": scn_webscan, "ics": scn_ics,
-    "camera": scn_camera, "benign": scn_benign,
+    "camera": scn_camera, "stream": scn_stream, "benign": scn_benign,
 }
 
 

@@ -46,6 +46,7 @@ CCTV_TLS_PORT = int(os.environ.get("HTTPS_CCTV_PORT", 8443))
 LOCK_PORT = int(os.environ.get("HTTP_LOCK_PORT", 8081))
 SENSOR_PORT = int(os.environ.get("HTTP_SENSOR_PORT", 8082))
 CERT_DIR = os.environ.get("CERT_DIR", "/app/data")
+BIND = os.environ.get("HONEYPOT_BIND", "0.0.0.0")      # set 127.0.0.1 for local testing
 MAX_BODY = int(os.environ.get("CAPTURE_MAX_BYTES", 10 * 1024 * 1024))
 MAX_BODIES_TOTAL = 64 * 1024 * 1024    # request bodies held in memory by all clients together
 MAX_CONCURRENT = 300
@@ -502,7 +503,7 @@ async def main():
     install_shutdown_handler()
     STATE.init_defaults()
     start_heartbeat("http", port=CCTV_PORT, device="cctv,smartlock,sensor", protocol="HTTP")
-    common = dict(host="0.0.0.0", log_level="warning", server_header=False, date_header=True,
+    common = dict(host=BIND, log_level="warning", server_header=False, date_header=True,
                   proxy_headers=False, limit_concurrency=MAX_CONCURRENT, timeout_keep_alive=15)
     servers = [uvicorn.Server(uvicorn.Config(cctv, port=CCTV_PORT, **common)),
                uvicorn.Server(uvicorn.Config(lock, port=LOCK_PORT, **common)),

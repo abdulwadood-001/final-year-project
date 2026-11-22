@@ -22,6 +22,7 @@ from common.creds import is_weak
 from common.limits import ConnLimiter
 
 PORT = int(os.environ.get("TELNET_PORT", 2323))
+BIND = os.environ.get("HONEYPOT_BIND", "0.0.0.0")      # set 127.0.0.1 for local testing
 DEVICE = "sensor"
 IDLE_TIMEOUT = 60
 MAX_SESSION = 1800            # seconds – no connection may stay longer
@@ -195,7 +196,7 @@ async def main():
     install_shutdown_handler()
     STATE.init_defaults()
     start_heartbeat("telnet", port=PORT, device=DEVICE, protocol="Telnet")
-    server = await asyncio.start_server(handle, "0.0.0.0", PORT)
+    server = await asyncio.start_server(handle, BIND, PORT)
     log.info("Telnet honeypot (Industrial Sensor) listening on :%d", PORT)
     async with server:
         await server.serve_forever()

@@ -33,6 +33,7 @@ from common import capture
 from common.limits import ConnLimiter
 
 PORT = int(os.environ.get("MQTT_PORT", 1883))
+BIND = os.environ.get("HONEYPOT_BIND", "0.0.0.0")      # set 127.0.0.1 for local testing
 ALLOW_ANONYMOUS = os.environ.get("MQTT_ALLOW_ANONYMOUS", "true").lower() == "true"
 MAX_PACKET = 256 * 1024
 TELEMETRY_INTERVAL = os.environ.get("MQTT_TELEMETRY_INTERVAL")      # overrides the device setting
@@ -441,7 +442,7 @@ def main():
     start_heartbeat("mqtt", port=PORT, device="smartlock,sensor", protocol="MQTT")
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.bind(("0.0.0.0", PORT))
+    s.bind((BIND, PORT))
     s.listen(200)
     log.info("MQTT broker honeypot listening on :%d (anonymous=%s)", PORT, ALLOW_ANONYMOUS)
     while True:

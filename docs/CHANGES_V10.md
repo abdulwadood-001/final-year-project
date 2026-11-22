@@ -1,0 +1,29 @@
+# Changes from v0.7 (70%) to v1.0 – work log
+
+## Days 1-3: defects fixed, with regression tests (`tests/test_v10.py`, `tests/test_firewall.py`)
+
+| Area | v0.7 defect | v1.0 |
+|---|---|---|
+| Backup | failed `pg_dump` logged as "written", passed verify, pushed old backups out | every step checked, set discarded on failure, pruning only after a verified backup |
+| Alerts | MEDIUM that became CRITICAL never alerted; failed delivery suppressed the next alert | escalation is returned by `store()` and alerted once; failed delivery does not suppress |
+| Detect now | ran in the API container without internet, so alerts and the daily report were lost | queued in Redis, runs only in the intel container |
+| Duplicates | clock-aligned hour buckets stored one attack twice | sliding window (`base_key`, `last_seen`) |
+| Secrets | every container got all of `.env` and the database superuser | per-service variables; roles `honeybot_app` and `honeybot_ingest` |
+| Shell | `grep '(a+)+$'` froze the honeypot; `sh -c`, `sh x.sh`, `| sh`, `printf`, quoted pipes wrong | bounded grep, nested shells and scripts, real `printf`, exit codes, memory quota |
+| SSH | new filesystem per channel, so `wget` + `chmod` + `./x` failed | one machine per connection |
+| Limits | no connection limit on Telnet/MQTT/RTSP, unlimited HTTP body, no sample quota | `common/limits.py`, 413 above 10 MB, total quota |
+| MQTT | lock events stored as device "sensor"; Will and retained ignored | device per topic; Will and own retained messages work |
+| RTSP | PLAY without SETUP; route probes only after login | 455/454 per RFC 2326; probes always logged |
+| Campaigns | chained groups with nothing in common shared one ID; ID changed as they grew | leader clustering on bit masks, stable IDs |
+| Exports | attacker text could break the PDF and inject spreadsheet formulas | escaped |
+| Isolation | a honeypot could reach the Docker host | `HONEYBOT-INPUT` chain |
+| Outage | events dropped after about 15 s without database | disk spool, replayed in order; SIGTERM flush |
+| ML labels | four detection types became "normal"; labels only from rules | all 17 types mapped; simulator ground truth and Cohen's kappa |
+| Emulation | no firmware in header, uniform noise, invented HMI history, 5 s interval | FR-CC-04, FR-IS-01..03, FR-SL-04, FR-HT-03 done |
+| Simulator | sent an invalid `SETUP/trackID=0` method | valid RTSP sequence; `camera` and `stream` are separate scenarios |
+
+## How it was tested
+
+Python 3.14 on Windows with PostgreSQL and an emulated Redis (Docker Desktop was not available),
+so library versions are newer than the pinned ones. **Not yet run:** the Docker images, the real
+iptables rules, YARA (no build for Python 3.14) and the dashboard.

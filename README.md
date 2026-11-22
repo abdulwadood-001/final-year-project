@@ -24,14 +24,14 @@ Supervisor: **Mrs. Sara Naveed**
 
 Every interaction is stored as one row in `events`. Every 30 s the threat-intelligence engine:
 - YARA-scans newly captured samples;
-- classifies activity into 16 attack types tagged with MITRE ATT&CK (Enterprise and ICS);
+- classifies activity into 17 attack types tagged with MITRE ATT&CK (Enterprise and ICS);
 - correlates attackers across protocols, adding GeoIP, credential-reuse campaigns, IOCs and a threat score;
 - alerts on Telegram and e-mail with thresholds and de-duplication.
 
 ## Quick start
 
 ```bash
-cp .env.example .env          # edit it: at least POSTGRES_PASSWORD (and DATABASE_URL), DASHBOARD_PASSWORD
+python deploy/make-env.py     # creates .env with strong random passwords; then add DASHBOARD_PASSWORD, Telegram, SMTP
 docker compose up -d --build  # builds the honeypots, API, dashboard and firewall images
 docker compose ps             # every service should be Up / healthy
 ```
@@ -53,7 +53,7 @@ docker compose --profile monitoring up -d                     # Grafana http://1
 ### Run the demo traffic
 
 ```bash
-docker compose --profile sim run --rm attacker                # 10 attack scenarios from inside the honeynet
+docker compose --profile sim run --rm attacker                # 11 attack scenarios from inside the honeynet
 python3 tests/simulate_attacks.py --host 127.0.0.1 --confirm-own-honeypot   # or from your machine
 ```
 
@@ -64,7 +64,8 @@ Detections appear within 30 s; **Detect now** on the overview page runs a pass a
 The `firewall` service (host network, `CAP_NET_ADMIN`) inserts tagged rules into Docker's
 `DOCKER-USER` chain. Every connection a honeypot tries to open is dropped and logged as
 `HONEYBOT-OUTBOUND-DROP`, except replies to attackers and traffic to the stack's own
-subnets. The rules are re-checked every 30 s and survive Docker restarts. Honeypots start
+subnets. A second chain, `HONEYBOT-INPUT`, also blocks connections from a honeypot to the Docker
+host itself. The rules are re-checked every 30 s and survive Docker restarts. Honeypots start
 only after the firewall healthcheck passes. To inspect them:
 
 ```bash
@@ -144,8 +145,10 @@ networks (scope limitation LI-11).
   fetched**. Uploaded samples are stored read-only (0400) in a quarantine volume and **never
   executed**. The API never serves sample files.
 - Outbound isolation is enforced automatically (see above).
-- Containers run **non-root, `cap_drop: ALL`, `no-new-privileges`**, with CPU/memory limits;
-  honeypots also run with a read-only root filesystem.
+- The honeypot, API and intel containers run **non-root, `cap_drop: ALL`, `no-new-privileges`**, with
+  CPU/memory limits and a read-only root filesystem.
+- Each service gets only the secrets it needs. Honeypots use the `honeybot_ingest` database role,
+  which can insert evidence but not read, change or delete it (`deploy/db-init.sh`).
 - No credential is stored in the repository. The dashboard hash is generated at start-up
   (bcrypt).
 - Do not publish raw attacker IPs or credentials outside your report. Handling of captured
