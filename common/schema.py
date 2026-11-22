@@ -20,6 +20,8 @@ _LOCK_ID = 7_070_707
 
 
 def ensure_schema(path=SCHEMA_FILE):
+    if os.environ.get("SCHEMA_AUTO", "on").lower() == "off":
+        return True                    # the db-init service owns the schema (v1.0 compose)
     if not os.path.exists(path):
         log.warning("schema file %s not found – skipping auto-migration", path)
         return False

@@ -97,8 +97,8 @@ lab AS (
       ON d.session_id = s.session_id
       OR (d.session_id IS NULL AND d.ip = s.ip
           AND (d.protocol IS NULL OR d.protocol = s.protocol)
-          AND d.timestamp BETWEEN s.started_at - INTERVAL '5 minutes'
-                              AND COALESCE(s.ended_at, s.started_at) + INTERVAL '30 minutes')
+          AND d.timestamp <= COALESCE(s.ended_at, s.started_at) + INTERVAL '30 minutes'
+          AND COALESCE(d.last_seen, d.timestamp) >= s.started_at - INTERVAL '5 minutes')
     GROUP BY s.session_id
 )
 SELECT s.session_id::text, s.ip, s.protocol, s.device, s.started_at,

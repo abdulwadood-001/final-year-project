@@ -1,5 +1,5 @@
 # ═══════════════════════════════════════════════════════════════════════════
-#  HoneyBot-IoT  —  full stack (v0.7 · 70% milestone)
+#  HoneyBot-IoT  —  full stack (v1.0 · final)
 #  COMSATS University Islamabad  |  SP23-BCT-001 / SP23-BCT-003
 #
 #  Networks
@@ -16,6 +16,8 @@
 #  Monitoring:    docker compose --profile monitoring up -d   (Grafana :3000, Prometheus :9090)
 #  Simulator:     docker compose --profile sim up --build attacker
 # ═══════════════════════════════════════════════════════════════════════════
+
+name: honeybot100        # own project name: fresh volumes, the v0.7 data stays untouched
 
 networks:
   honeynet:
@@ -48,14 +50,21 @@ volumes:
 
 x-honeypot: &honeypot
   build: { context: ., dockerfile: Dockerfile.honeypot }
-  image: honeybot/honeypot:0.7
+  image: honeybot/honeypot:1.0
   restart: unless-stopped
-  env_file: .env
+  # Attacker-facing: NO env_file. A compromised honeypot must not find the dashboard,
+  # SMTP, Telegram or database-owner secrets in its environment.
   environment:
+    DATABASE_URL: postgresql://honeybot_ingest:${DB_INGEST_PASSWORD:?run deploy/make-env.py}@db:5432/${POSTGRES_DB:-honeybot}
+    REDIS_URL: redis://redis:6379/0
+    DB_POOL_MAX: "4"
     CAPTURE_DIR: /app/captures
+    SPOOL_DIR: /app/data/spool
+    CAPTURE_MAX_BYTES: ${CAPTURE_MAX_BYTES:-10485760}
+    CAPTURE_MAX_TOTAL_BYTES: ${CAPTURE_MAX_TOTAL_BYTES:-2147483648}
   networks: [honeynet, backnet]
   depends_on:
-    db: { condition: service_healthy }
+    db-init: { condition: service_completed_successfully }
     redis: { condition: service_started }
     firewall: { condition: service_healthy }
   security_opt: ["no-new-privileges:true"]
@@ -69,17 +78,29 @@ x-honeypot: &honeypot
 
 x-backend: &backend
   build: { context: ., dockerfile: Dockerfile.api }
-  image: honeybot/api:0.7
+  image: honeybot/api:1.0
   restart: unless-stopped
-  env_file: .env
-  environment:
-    CAPTURE_DIR: /app/captures
   volumes: ["./geoip:/app/geoip:ro", "captures:/app/captures:ro"]
   security_opt: ["no-new-privileges:true"]
   cap_drop: ["ALL"]
+  read_only: true
+  tmpfs: ["/tmp"]
   depends_on:
-    db: { condition: service_healthy }
+    db-init: { condition: service_completed_successfully }
     redis: { condition: service_started }
+  deploy:
+    resources:
+      limits: { cpus: "1.5", memory: 768M }
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql://honeybot_app:${DB_APP_PASSWORD:?run deploy/make-env.py}@db:5432/${POSTGRES_DB:-honeybot}
+  REDIS_URL: redis://redis:6379/0
+  SCHEMA_AUTO: "off"                 # db-init owns the schema
+  CAPTURE_DIR: /app/captures
+  BF_WINDOW_MIN: ${BF_WINDOW_MIN:-10}
+  BF_THRESHOLD: ${BF_THRESHOLD:-5}
+  INTEL_INTERVAL: ${INTEL_INTERVAL:-30}
+  GEO_DEMO_MODE: ${GEO_DEMO_MODE:-false}
 
 services:
   # ── data stores (internal only) ───────────────────────────────────────────
@@ -87,16 +108,37 @@ services:
     image: postgres:16-alpine
     container_name: honeybot_db
     restart: unless-stopped
-    env_file: .env
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-honeybot}
+      POSTGRES_USER: ${POSTGRES_USER:-honeybot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run deploy/make-env.py}
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     networks: [backnet]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 12
+
+  # schema + least-privilege roles (runs once per `up`, idempotent)
+  db-init:
+    image: postgres:16-alpine
+    container_name: honeybot_db_init
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-honeybot}
+      POSTGRES_USER: ${POSTGRES_USER:-honeybot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run deploy/make-env.py}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?run deploy/make-env.py}
+      DB_INGEST_PASSWORD: ${DB_INGEST_PASSWORD:?run deploy/make-env.py}
+    entrypoint: ["/bin/sh", "/deploy/db-init.sh"]
+    volumes:
+      - ./deploy/db-init.sh:/deploy/db-init.sh:ro
+      - ./init.sql:/deploy/init.sql:ro
+    networks: [backnet]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: "no"
 
   redis:
     image: redis:7.2-alpine
@@ -110,7 +152,7 @@ services:
   # ── outbound isolation (host firewall, fail-closed) ───────────────────────
   firewall:
     build: { context: ., dockerfile: Dockerfile.firewall }
-    image: honeybot/firewall:0.7
+    image: honeybot/firewall:1.0
     container_name: honeybot_firewall
     restart: unless-stopped
     network_mode: host
@@ -169,6 +211,8 @@ services:
   api:
     <<: *backend
     container_name: honeybot_api
+    environment:
+      <<: *backend-env
     command: ["python", "-m", "uvicorn", "api.api:app", "--host", "0.0.0.0", "--port", "5000",
               "--proxy-headers", "--forwarded-allow-ips", "*"]
     networks: [backnet]
@@ -182,6 +226,17 @@ services:
   intel:
     <<: *backend
     container_name: honeybot_intel
+    environment:                     # the only container with alert credentials
+      <<: *backend-env
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-honeybot@localhost}
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+      REPORT_HOUR_UTC: ${REPORT_HOUR_UTC:-6}
     command: ["python", "intel/engine.py"]
     networks: [backnet, egress]    # egress: Telegram / SMTP for alerts and daily reports
 
@@ -189,7 +244,9 @@ services:
   auth-init:
     image: httpd:2.4-alpine
     container_name: honeybot_auth_init
-    env_file: .env
+    environment:
+      DASHBOARD_USER: ${DASHBOARD_USER:-admin}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
     entrypoint: ["/bin/sh", "/deploy/auth-init.sh"]
     volumes:
       - nginx_auth:/auth
@@ -199,7 +256,7 @@ services:
 
   nginx:
     build: { context: ., dockerfile: Dockerfile.dashboard }
-    image: honeybot/dashboard:0.7
+    image: honeybot/dashboard:1.0
     container_name: honeybot_nginx
     restart: unless-stopped
     ports: ["${DASHBOARD_PORT:-80}:80"]
@@ -215,7 +272,12 @@ services:
     image: postgres:16-alpine
     container_name: honeybot_backup
     restart: unless-stopped
-    env_file: .env
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-honeybot}
+      POSTGRES_USER: ${POSTGRES_USER:-honeybot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run deploy/make-env.py}
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
+      BACKUP_KEEP: ${BACKUP_KEEP:-7}
     entrypoint: ["/bin/sh", "/deploy/backup.sh"]
     command: ["loop"]
     volumes:
@@ -260,7 +322,7 @@ services:
     profiles: ["monitoring"]
     restart: unless-stopped
     environment:
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change_me_grafana}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
     volumes:
@@ -274,7 +336,7 @@ services:
   # ── attack simulator (lab testing only; `--profile sim`) ──────────────────
   attacker:
     build: { context: ., dockerfile: Dockerfile.attacker }
-    image: honeybot/attacker:0.7
+    image: honeybot/attacker:1.0
     profiles: ["sim"]
     networks: [honeynet]
     command: ["--confirm-own-honeypot", "--host", "ssh_honeypot", "--http-host", "http_honeypot",

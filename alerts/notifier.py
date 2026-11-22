@@ -4,8 +4,10 @@ HoneyBot-IoT — Alert & Notification system (scope Module 6).
 * channels   : Telegram Bot API and SMTP e-mail (HTML)
 * thresholds : alerts.yaml – global min severity + per attack-type overrides
 * dedupe     : one alert per attacker IP per window; a higher-severity detection
-               inside the window is escalated once, everything else is stored
-               as status='suppressed' (visible on the dashboard, not sent)
+               (new, or an existing one whose severity rose) is escalated once,
+               everything else is stored as status='suppressed' (visible on the
+               dashboard, not sent). An alert that failed on every channel does
+               not suppress the next one.
 Every decision is written to the `alerts` table, so you can prove in the demo
 that a 500-attempt Hydra run produced exactly ONE Telegram message.
 """
@@ -58,7 +60,7 @@ def _passes_threshold(det):
 def _recent_sent(ip, window):
     rows = fetchall(f"""
         SELECT severity FROM alerts
-        WHERE ip=%s AND status IN ('sent','failed','disabled')
+        WHERE ip=%s AND status IN ('sent','disabled')
           AND ts > NOW() - INTERVAL '{int(window)} minutes'
     """, (ip,))
     return max([SEV_RANK.get(r[0], 0) for r in rows], default=0)

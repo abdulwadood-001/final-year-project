@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX IF NOT EXISTS idx_sessions_ip       ON sessions(ip);
 CREATE INDEX IF NOT EXISTS idx_sessions_started  ON sessions(started_at);
 CREATE INDEX IF NOT EXISTS idx_sessions_protocol ON sessions(protocol);
+CREATE INDEX IF NOT EXISTS idx_sessions_device   ON sessions(device, started_at);
 
 CREATE TABLE IF NOT EXISTS events (
     id          BIGSERIAL PRIMARY KEY,
@@ -60,6 +61,7 @@ CREATE INDEX IF NOT EXISTS idx_events_ip_ts     ON events(ip, ts);
 CREATE INDEX IF NOT EXISTS idx_events_session   ON events(session_id);
 CREATE INDEX IF NOT EXISTS idx_events_type_ts   ON events(event_type, ts);
 CREATE INDEX IF NOT EXISTS idx_events_proto_ts  ON events(protocol, ts);
+CREATE INDEX IF NOT EXISTS idx_events_device_ts ON events(device, ts);      -- FR-AD-09
 -- Full-text search across commands and payloads (scope M3: log indexing)
 CREATE INDEX IF NOT EXISTS idx_events_fts ON events
     USING GIN (to_tsvector('simple', coalesce(command,'') || ' ' || coalesce(payload,'')));
@@ -114,6 +116,11 @@ CREATE TABLE IF NOT EXISTS detections (
     dedupe_key  TEXT UNIQUE,
     alerted     BOOLEAN DEFAULT FALSE
 );
+-- v1.0: sliding-window de-duplication (see intel/engine.py store())
+ALTER TABLE detections ADD COLUMN IF NOT EXISTS base_key  TEXT;
+ALTER TABLE detections ADD COLUMN IF NOT EXISTS last_seen TIMESTAMPTZ;
+UPDATE detections SET last_seen = timestamp WHERE last_seen IS NULL;
+CREATE INDEX IF NOT EXISTS idx_detections_base ON detections(base_key, last_seen);
 CREATE INDEX IF NOT EXISTS idx_detections_ip ON detections(ip);
 CREATE INDEX IF NOT EXISTS idx_detections_ts ON detections(timestamp);
 

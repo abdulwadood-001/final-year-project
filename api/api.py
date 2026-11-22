@@ -20,6 +20,8 @@ import io
 import csv
 import sys
 import json
+import time
+import uuid
 import asyncio
 import logging
 from contextlib import asynccontextmanager
@@ -498,9 +500,21 @@ def report_pdf(hours: int = Query(24, ge=1, le=24 * 90)):
 
 @app.post("/api/detect")
 def run_detect():
-    """Run one threat-intelligence pass now (normally every 30 s)."""
-    from intel.engine import run_once
-    return {"status": "ok", **run_once()}
+    """Ask the intel engine for a pass now (normally every 30 s) and wait for its result.
+    The pass itself always runs in the intel container, the only one that can send alerts."""
+    from intel.engine import REQ_QUEUE, REPLY_PREFIX
+    r = redis_client()
+    if r is None:
+        raise HTTPException(503, "Redis is not available – the next scheduled pass runs within 30 s")
+    req = uuid.uuid4().hex
+    r.rpush(REQ_QUEUE, req)
+    r.expire(REQ_QUEUE, 120)
+    end = time.time() + 20
+    while time.time() < end:
+        item = r.blpop([REPLY_PREFIX + req], timeout=1)
+        if item:
+            return {"status": "ok", **json.loads(item[1])}
+    return {"status": "queued", "new_detections": 0, "samples_scanned": 0}
 
 
 # ── Module 8 data preparation ───────────────────────────────────────────────

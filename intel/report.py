@@ -260,6 +260,10 @@ def maybe_send_daily(now=None):
     for name, hours, key in jobs:
         if _state(key) == today:
             continue
+        day, hour, n = ((_state(key + "_failed") or "||").split("|") + ["", "", ""])[:3]
+        tries = int(n or 0) if day == today else 0
+        if tries >= 3 or (tries and hour == str(now.hour)):
+            continue
         r = build_report(hours)
         pdf = render_pdf(r)
         status, err = notifier.send_email(
@@ -269,8 +273,10 @@ def maybe_send_daily(now=None):
         execute("""INSERT INTO alerts (ip, attack_type, severity, channel, status, message, error)
                    VALUES (%s,%s,%s,%s,%s,%s,%s)""",
                 ("-", f"{name.upper()}_REPORT", "LOW", "email", status, r["summary"][:2000], err))
-        if status in ("sent", "failed"):      # one attempt per day – never spam on SMTP errors
+        if status == "sent":
             _set_state(key, today)
+        elif status == "failed":              # retry hourly, at most 3 times – never spam on SMTP errors
+            _set_state(key + "_failed", f"{today}|{now.hour}|{tries + 1}")
         sent.append((name, status))
         log.info("%s report: %s %s", name, status, err or "")
     return sent

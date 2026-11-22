@@ -34,7 +34,7 @@ jobs:
       - name: Security lint (bandit)
         run: bandit -r . -x ./tests,./dashboard -lll     # fail only on high-severity
       - name: Shell scripts
-        run: bash -n deploy/firewall.sh && sh -n deploy/backup.sh && sh -n deploy/auth-init.sh
+        run: bash -n deploy/firewall.sh && for f in backup auth-init db-init; do sh -n deploy/$f.sh; done
 
   dashboard:
     runs-on: ubuntu-latest
@@ -55,7 +55,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate compose file (all profiles)
         run: |
-          cp .env.example .env
+          python3 deploy/make-env.py
           docker compose --profile monitoring --profile sim config -q
       - name: Build images
         run: docker compose build
