@@ -1,7 +1,7 @@
 """
 HoneyBot-IoT — regression tests for the v1.0 fixes (roadmap Days 1–3).
 
-43 of the 47 tests fail or hang on the v0.7 code (checked); the rest are safety checks.
+43 of the first 47 tests fail or hang on the v0.7 code (checked); the rest are safety checks.
 Tests marked `needs_db` need PostgreSQL.
 """
 import io
@@ -465,6 +465,18 @@ def test_replay_failure_keeps_the_rest(spool):
     db._flush = real
     db._replay()
     assert [w[2][0] for w in written] == [str(i) for i in range(450)]
+
+
+def test_queries_survive_an_unreachable_database(monkeypatch):
+    """/api/health must answer db:false, not crash with a 500."""
+    from common import db
+
+    class Pool:
+        def getconn(self):
+            raise db.psycopg2.OperationalError("connection refused")
+    monkeypatch.setattr(db, "get_pool", lambda: Pool())
+    assert db.fetchall("SELECT 1") == [] and db.fetchdicts("SELECT 1") == [] and db.execute("SELECT 1") is None
+    assert db.scalar("SELECT 1", default=7) == 7
 
 
 # ── backup script ──────────────────────────────────────────────────────────

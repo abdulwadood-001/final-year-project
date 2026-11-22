@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 RUN useradd -m -u 10001 honey && mkdir -p /app/data /app/captures && chown -R honey /app
 WORKDIR /app
 COPY requirements-base.txt requirements-honeypot.txt requirements-api.txt ./
-RUN pip install --no-cache-dir -r requirements-honeypot.txt -r requirements-api.txt
+RUN pip install --no-cache-dir --retries 10 --timeout 60 -r requirements-honeypot.txt -r requirements-api.txt
 COPY common/ ./common/
 COPY ssh_honeypot/ ./ssh_honeypot/
 COPY telnet_honeypot/ ./telnet_honeypot/

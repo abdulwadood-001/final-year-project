@@ -427,7 +427,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum by (name) (rate(container_cpu_usage_seconds_total{name=~\"honeybot_.*\"}[1m]))",
+     "expr": "sum by (name) (rate(container_cpu_usage_seconds_total{name=~\"honeybot.*\"}[1m]))",
      "legendFormat": "{{name}}",
      "datasource": {
       "type": "prometheus",
@@ -465,7 +465,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum by (name) (container_memory_working_set_bytes{name=~\"honeybot_.*\"})",
+     "expr": "sum by (name) (container_memory_working_set_bytes{name=~\"honeybot.*\"})",
      "legendFormat": "{{name}}",
      "datasource": {
       "type": "prometheus",
@@ -503,7 +503,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum by (name) (rate(container_network_receive_bytes_total{name=~\"honeybot_.*\"}[1m]))",
+     "expr": "sum by (name) (rate(container_network_receive_bytes_total{name=~\"honeybot.*\"}[1m]))",
      "legendFormat": "{{name}}",
      "datasource": {
       "type": "prometheus",
@@ -541,7 +541,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum by (name) (rate(container_fs_writes_bytes_total{name=~\"honeybot_.*\"}[1m]))",
+     "expr": "sum by (name) (rate(container_fs_writes_bytes_total{name=~\"honeybot.*\"}[1m]))",
      "legendFormat": "{{name}} write",
      "datasource": {
       "type": "prometheus",

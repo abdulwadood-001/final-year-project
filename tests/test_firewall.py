@@ -81,7 +81,7 @@ def test_apply_isolates_outbound_and_host(fw):
     assert rc == 0, out
     st = rules()
     user = st["DOCKER-USER"]
-    assert user[-1] == ["-j", "RETURN"] and user[4][-1] == "DROP" and "172.31.66.0/24" in user[4]
+    assert user[-1] == ["-j", "RETURN"] and user[4][-1] == "DROP" and "172.31.76.0/24" in user[4]
     assert [r[-1] if "LOG" not in r else "LOG" for r in user[:5]] == ["RETURN", "RETURN", "RETURN", "LOG", "DROP"]
     assert st["INPUT"][0][-1] == "HONEYBOT-INPUT" and st["INPUT"][1] == foreign     # ours first, theirs kept
     host = st["HONEYBOT-INPUT"]

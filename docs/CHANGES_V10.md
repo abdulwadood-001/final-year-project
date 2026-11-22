@@ -22,8 +22,16 @@
 | Emulation | no firmware in header, uniform noise, invented HMI history, 5 s interval | FR-CC-04, FR-IS-01..03, FR-SL-04, FR-HT-03 done |
 | Simulator | sent an invalid `SETUP/trackID=0` method | valid RTSP sequence; `camera` and `stream` are separate scenarios |
 
-## How it was tested
+## How it was tested (22 November 2026)
 
-Python 3.14 on Windows with PostgreSQL and an emulated Redis (Docker Desktop was not available),
-so library versions are newer than the pinned ones. **Not yet run:** the Docker images, the real
-iptables rules, YARA (no build for Python 3.14) and the dashboard.
+| Test | Result |
+|---|---|
+| `pytest` in a Linux container: Python 3.12, pinned versions, PostgreSQL 16, Redis 7.2, YARA | 132 passed |
+| `SIM=1 bash tests/stack_check.sh` on the running stack (Docker 29.4, Windows host) | 66 of 66 checks passed |
+| Firewall control: rules removed → honeypot reaches 1.1.1.1 and the Docker host; rules on → both time out | passed |
+| Database stopped during 6 Telnet logins | 30 rows spooled, all replayed, 6 of 6 logins stored |
+| Simulator inside the honeynet | 16 attack types, including MALWARE_FAMILY through YARA |
+
+Not tested yet: a clean image build (the package index was unreachable from containers on that day, so
+the test images reuse the dependency layers of v0.7 with identical pinned versions), a native Linux
+host, Node/dashboard tests, real Telegram/e-mail delivery, load.

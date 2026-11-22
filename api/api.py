@@ -1,5 +1,5 @@
 """
-HoneyBot-IoT — REST + WebSocket API (dashboard backend), v0.7
+HoneyBot-IoT — REST + WebSocket API (dashboard backend), v1.0
 
 Reachable ONLY through Nginx (basic auth); port 5000 is not published.
 All queries run on the unified `events` / `sessions` store.
@@ -39,7 +39,7 @@ from common.schema import ensure_schema
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("api")
 
-VERSION = "0.7"
+VERSION = "1.0"
 
 
 @asynccontextmanager

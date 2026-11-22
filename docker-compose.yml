@@ -21,23 +21,23 @@ name: honeybot100        # own project name: fresh volumes, the v0.7 data stays 
 
 networks:
   honeynet:
-    name: honeybot_honeynet
+    name: honeybot100_honeynet
     driver: bridge
     ipam:
       config:
-        - subnet: ${HONEYNET_SUBNET:-172.31.66.0/24}
+        - subnet: ${HONEYNET_SUBNET:-172.31.76.0/24}
   backnet:
-    name: honeybot_backnet
+    name: honeybot100_backnet
     driver: bridge
     internal: true
     ipam:
       config:
-        - subnet: ${BACKNET_SUBNET:-172.31.67.0/24}
+        - subnet: ${BACKNET_SUBNET:-172.31.77.0/24}
   frontnet:
-    name: honeybot_frontnet
+    name: honeybot100_frontnet
     driver: bridge
   egress:
-    name: honeybot_egress
+    name: honeybot100_egress
     driver: bridge
 
 volumes:
@@ -106,7 +106,7 @@ services:
   # ── data stores (internal only) ───────────────────────────────────────────
   db:
     image: postgres:16-alpine
-    container_name: honeybot_db
+    container_name: honeybot100_db
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-honeybot}
@@ -124,7 +124,7 @@ services:
   # schema + least-privilege roles (runs once per `up`, idempotent)
   db-init:
     image: postgres:16-alpine
-    container_name: honeybot_db_init
+    container_name: honeybot100_db_init
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-honeybot}
       POSTGRES_USER: ${POSTGRES_USER:-honeybot}
@@ -142,7 +142,7 @@ services:
 
   redis:
     image: redis:7.2-alpine
-    container_name: honeybot_redis
+    container_name: honeybot100_redis
     restart: unless-stopped
     # internal network only; protected-mode off so the other containers may connect
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb",
@@ -153,14 +153,14 @@ services:
   firewall:
     build: { context: ., dockerfile: Dockerfile.firewall }
     image: honeybot/firewall:1.0
-    container_name: honeybot_firewall
+    container_name: honeybot100_firewall
     restart: unless-stopped
     network_mode: host
     cap_drop: ["ALL"]
     cap_add: ["NET_ADMIN", "NET_RAW"]
     environment:
-      HONEYNET_SUBNET: ${HONEYNET_SUBNET:-172.31.66.0/24}
-      BACKNET_SUBNET: ${BACKNET_SUBNET:-172.31.67.0/24}
+      HONEYNET_SUBNET: ${HONEYNET_SUBNET:-172.31.76.0/24}
+      BACKNET_SUBNET: ${BACKNET_SUBNET:-172.31.77.0/24}
       HONEYBOT_FIREWALL: ${HONEYBOT_FIREWALL:-on}
     healthcheck:
       test: ["CMD", "/usr/local/bin/firewall.sh", "check"]
@@ -172,45 +172,45 @@ services:
   # ── device state manager (shared emulated-device state) ───────────────────
   device_state:
     <<: *honeypot
-    container_name: honeybot_state
+    container_name: honeybot100_state
     command: ["python", "device_state/device_state.py"]
     networks: [backnet]            # no attacker traffic, internal only
 
   # ── honeypots (5 protocols, 3 devices) ────────────────────────────────────
   ssh_honeypot:
     <<: *honeypot
-    container_name: honeybot_ssh
+    container_name: honeybot100_ssh
     command: ["python", "ssh_honeypot/ssh_honeypot.py"]
-    ports: ["2222:2222"]
+    ports: ["${PUBLISH_IP:-127.0.0.1}:2222:2222"]
 
   telnet_honeypot:
     <<: *honeypot
-    container_name: honeybot_telnet
+    container_name: honeybot100_telnet
     command: ["python", "telnet_honeypot/telnet_honeypot.py"]
-    ports: ["2323:2323"]
+    ports: ["${PUBLISH_IP:-127.0.0.1}:2323:2323"]
 
   http_honeypot:
     <<: *honeypot
-    container_name: honeybot_http
+    container_name: honeybot100_http
     command: ["python", "http_honeypot/http_honeypot.py"]
-    ports: ["8080:8080", "8443:8443", "8081:8081", "8082:8082"]
+    ports: ["${PUBLISH_IP:-127.0.0.1}:8080:8080", "${PUBLISH_IP:-127.0.0.1}:8443:8443", "${PUBLISH_IP:-127.0.0.1}:8081:8081", "${PUBLISH_IP:-127.0.0.1}:8082:8082"]
 
   mqtt_honeypot:
     <<: *honeypot
-    container_name: honeybot_mqtt
+    container_name: honeybot100_mqtt
     command: ["python", "mqtt_honeypot/mqtt_honeypot.py"]
-    ports: ["1883:1883"]
+    ports: ["${PUBLISH_IP:-127.0.0.1}:${MQTT_PUBLISH_PORT:-1883}:1883"]
 
   rtsp_honeypot:
     <<: *honeypot
-    container_name: honeybot_rtsp
+    container_name: honeybot100_rtsp
     command: ["python", "rtsp_honeypot/rtsp_honeypot.py"]
-    ports: ["554:8554"]           # published on the standard RTSP port
+    ports: ["${PUBLISH_IP:-127.0.0.1}:554:8554"]           # published on the standard RTSP port
 
   # ── API (REST + WebSocket) and threat-intelligence engine ─────────────────
   api:
     <<: *backend
-    container_name: honeybot_api
+    container_name: honeybot100_api
     environment:
       <<: *backend-env
     command: ["python", "-m", "uvicorn", "api.api:app", "--host", "0.0.0.0", "--port", "5000",
@@ -225,7 +225,7 @@ services:
 
   intel:
     <<: *backend
-    container_name: honeybot_intel
+    container_name: honeybot100_intel
     environment:                     # the only container with alert credentials
       <<: *backend-env
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
@@ -243,7 +243,7 @@ services:
   # ── dashboard: login init + Nginx (the ONLY public web entry) ─────────────
   auth-init:
     image: httpd:2.4-alpine
-    container_name: honeybot_auth_init
+    container_name: honeybot100_auth_init
     environment:
       DASHBOARD_USER: ${DASHBOARD_USER:-admin}
       DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
@@ -257,9 +257,9 @@ services:
   nginx:
     build: { context: ., dockerfile: Dockerfile.dashboard }
     image: honeybot/dashboard:1.0
-    container_name: honeybot_nginx
+    container_name: honeybot100_nginx
     restart: unless-stopped
-    ports: ["${DASHBOARD_PORT:-80}:80"]
+    ports: ["${DASHBOARD_IP:-127.0.0.1}:${DASHBOARD_PORT:-80}:80"]
     volumes:
       - nginx_auth:/etc/nginx/auth:ro
     networks: [frontnet, backnet]
@@ -270,7 +270,7 @@ services:
   # ── scheduled backups → ./backups (pg_dump + samples, SHA-256 verified) ───
   backup:
     image: postgres:16-alpine
-    container_name: honeybot_backup
+    container_name: honeybot100_backup
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-honeybot}
@@ -291,7 +291,7 @@ services:
   # ── monitoring (optional):  docker compose --profile monitoring up -d ─────
   prometheus:
     image: prom/prometheus:v2.53.0
-    container_name: honeybot_prometheus
+    container_name: honeybot100_prometheus
     profiles: ["monitoring"]
     restart: unless-stopped
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=15d"]
@@ -304,7 +304,7 @@ services:
 
   cadvisor:
     image: gcr.io/cadvisor/cadvisor:v0.49.1
-    container_name: honeybot_cadvisor
+    container_name: honeybot100_cadvisor
     profiles: ["monitoring"]
     restart: unless-stopped
     privileged: true
@@ -318,7 +318,7 @@ services:
 
   grafana:
     image: grafana/grafana:11.1.0
-    container_name: honeybot_grafana
+    container_name: honeybot100_grafana
     profiles: ["monitoring"]
     restart: unless-stopped
     environment:

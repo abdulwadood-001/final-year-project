@@ -85,9 +85,20 @@ def get_pool():
     return _pool
 
 
+def _borrow():
+    """(pool, connection), or (None, None) when the database cannot be reached."""
+    try:
+        pool = get_pool()
+        return pool, _getconn(pool)
+    except (psycopg2.Error, RuntimeError) as e:
+        log.error("database unreachable: %s", str(e).strip().splitlines()[0] if str(e).strip() else e)
+        return None, None
+
+
 def execute(query, params=(), fetch=False):
-    pool = get_pool()
-    conn = _getconn(pool)
+    pool, conn = _borrow()
+    if conn is None:
+        return [] if fetch else None
     try:
         with conn.cursor() as cur:
             cur.execute(query, params)
@@ -107,8 +118,9 @@ def fetchall(query, params=()):
 
 
 def fetchdicts(query, params=()):
-    pool = get_pool()
-    conn = _getconn(pool)
+    pool, conn = _borrow()
+    if conn is None:
+        return []
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.execute(query, params)

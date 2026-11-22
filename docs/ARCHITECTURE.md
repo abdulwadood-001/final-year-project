@@ -23,7 +23,7 @@
                                 Internet / Attacker
                                         │
  ┌──────────────────────────────────────▼──────────────────────────────────────────┐
- │ honeynet 172.31.66.0/24   every outbound connection → DROP  (firewall service)    │
+ │ honeynet 172.31.76.0/24   every outbound connection → DROP  (firewall service)    │
  │                                                                                   │
  │  ssh_honeypot   telnet_honeypot   http_honeypot        mqtt_honeypot  rtsp_honeypot│
  │  :2222 SSH      :2323 Telnet      :8080/8443 CCTV      :1883 MQTT     :554 RTSP    │
@@ -34,7 +34,7 @@
  └──────────────┬────────────────────────────────┬──────────────────────────────────┘
                 │ events / sessions               │ samples (0400, never executed)
  ┌──────────────▼────────────────────────────────▼───────────────────────────────────┐
- │ backnet 172.31.67.0/24 (internal: true)                    captures volume (quarantine)│
+ │ backnet 172.31.77.0/24 (internal: true)                    captures volume (quarantine)│
  │                                                                                    │
  │  Redis ◄── device_state (sensor sim, auto-lock) ── device:* · history:* · changes:* │
  │    │  pub/sub honeybot:events / detections / state                                 │
