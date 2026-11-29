@@ -108,6 +108,19 @@ def publish(new):
             pass
 
 
+_purged = {"day": None}
+
+
+def purge_daily():
+    """SRS §7.1: delete attack data older than RETENTION_DAYS, once a day."""
+    from datetime import datetime, timezone
+    from common.privacy import purge
+    day = datetime.now(timezone.utc).date()
+    if _purged["day"] != day:
+        _purged["day"] = day
+        log.info("retention: removed attack data older than %d days", purge(execute))
+
+
 def run_once():
     t0 = time.time()
     scanned = 0
@@ -151,6 +164,10 @@ def run_once():
     for d in new:
         log.info("%s %-8s %-24s %-15s %s", "ESCALATED" if d["escalated"] else "DETECTION",
                  d["severity"], d["attack_type"], d["ip"], d["details"][:90])
+    try:
+        purge_daily()
+    except Exception as e:
+        log.error("retention purge failed: %s", e)
     try:
         from intel import report
         report.maybe_send_daily()

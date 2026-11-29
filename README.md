@@ -1,168 +1,121 @@
-# HoneyBot-IoT — High-Interaction Multi-Protocol IoT Honeypot
+# HoneyBot-IoT — High-Interaction Multi-Protocol IoT Honeypot with AI Threat Analysis
 
-**COMSATS University Islamabad — BS Cyber Security (2023–2026) Final Year Project**
+**COMSATS University Islamabad — BS Cyber Security Final Year Project (v1.0, final)**
 Abdul Wadood (CIIT/SP23-BCT-001/ISB) · Abdul Rahman (CIIT/SP23-BCT-003/ISB)
-Supervisor: **Mrs. Sara Naveed**
 
-> **Milestone: 70% (v0.7).** Three emulated IoT devices (CCTV camera, smart lock,
-> industrial sensor) over five protocols (SSH, Telnet, HTTP/HTTPS, MQTT, RTSP); a unified
-> event store; rule-based detection with MITRE ATT&CK; malware capture with YARA; STIX 2.1
-> export; PDF threat reports; a React/TypeScript SOC dashboard with WebSocket live push;
-> automatic network isolation; backups; and Prometheus/Grafana monitoring. Module 8 (AI) has
-> started: the labelled ML dataset is produced live. Model training is the 100% work.
-> See **`docs/MILESTONE_70.md`** for the deliverable-by-deliverable status.
+Three emulated IoT devices (CCTV camera, smart lock, industrial sensor) over five protocols
+(SSH, Telnet, HTTP/HTTPS, MQTT, RTSP with real H.264 video), one shared state per device,
+a unified event store, rule-based detection with MITRE ATT&CK, malware capture with YARA
+and ClamAV, packet capture per session, GreyNoise reputation, STIX 2.1, PDF reports, alerts
+on Telegram/Slack/e-mail, and **Module 8 AI**: an XGBoost attack classifier, an Isolation
+Forest novelty detector, an LSTM risk forecaster and an LLM threat narrator — shown on a
+React SOC dashboard behind HTTPS and a session login, in an isolated, hardened Docker stack.
+
+| Document | Content |
+|---|---|
+| `docs/USER_MANUAL.md` | install, operate, use the dashboard |
+| `docs/ARCHITECTURE.md` | design, networks, data flow |
+| `docs/API.md` | every endpoint (generated from OpenAPI) |
+| `docs/MODEL_CARD.md` | AI models, data, evaluation, limitations (generated from the evaluation) |
+| `docs/TEST_REPORT.md` | test results of v1.0 |
+| `docs/CHANGES_V10.md` | what changed from v0.7, defect by defect |
+| `docs/ADDING_A_DEVICE.md` | how to add a new device type |
+| `docs/USABILITY_TEST.md` | the usability test protocol (SUS) |
 
 ---
 
-## What it does
+## What attackers see
 
-| Device | Protocols | What attackers get |
+| Device | Protocols (host port) | What attackers get |
 |---|---|---|
-| CCTV camera (IPC-HFW2431S) | RTSP :554, HTTP :8080 / HTTPS :8443 | Boa web panel with login, live view and firmware upload; RTSP Basic and Digest auth with a valid H.264 SDP |
-| Smart lock (SL-200) | SSH :2222, HTTP REST :8081, MQTT :1883 | Dropbear-style shell with `lockctl`; token REST API; `lock/cmd` topic. Unlocking on one protocol is visible on all |
-| Industrial sensor (ISN-4000) | Telnet :2323, MQTT :1883, HTTP HMI :8082 | BusyBox shell with `sensorctl`; live telemetry; writable alarm thresholds |
+| CCTV camera (IPC-HFW2431S) | RTSP 554, HTTP 8080 / HTTPS 8443 | web panel with login, live view and firmware upload; RTSP Basic/Digest auth and a **real H.264 stream** (TCP-interleaved RTP) |
+| Smart lock (SL-200) | SSH 2222, HTTP REST 8081, MQTT 1883 | Dropbear-style shell with `lockctl`; token REST API; `lock/cmd` topic. Unlocking on one protocol is visible on all |
+| Industrial sensor (ISN-4000) | Telnet 2323, MQTT 1883, HTTP HMI 8082 | BusyBox shell with `sensorctl`; live telemetry with Gaussian noise; writable alarm thresholds |
 
-Every interaction is stored as one row in `events`. Every 30 s the threat-intelligence engine:
-- YARA-scans newly captured samples;
-- classifies activity into 17 attack types tagged with MITRE ATT&CK (Enterprise and ICS);
-- correlates attackers across protocols, adding GeoIP, credential-reuse campaigns, IOCs and a threat score;
-- alerts on Telegram and e-mail with thresholds and de-duplication.
+The shell runs `sh -c`, scripts, pipes and redirects; `wget`/`curl`/`tftp` URLs are recorded
+but **never fetched**; dropped and uploaded files are quarantined, hashed and scanned,
+**never executed**. `reboot` really takes the device away for 45 s on every protocol.
+
+## What happens with the data
+
+Every interaction is one row in `events`. Every 30 s the intelligence engine:
+1. scans new samples with **YARA** and **ClamAV**;
+2. runs 17 time-windowed **detection rules** tagged with MITRE ATT&CK (Enterprise + ICS);
+3. **classifies** every finished session with XGBoost (6 classes) and scores its **novelty**
+   (Isolation Forest) – unusual sessions raise `ML_ANOMALY`;
+4. correlates attackers across protocols: GeoIP, **GreyNoise** reputation, credential-reuse
+   campaigns, IOCs, threat score;
+5. once an hour forecasts each device's next 6 h with the **LSTM** and gives a 0–100 **risk
+   score** with reasons;
+6. writes **incident reports** for HIGH/CRITICAL sessions and a daily briefing (local LLM via
+   Ollama, template fallback);
+7. sends **alerts** (Telegram, Slack, e-mail) with per type/protocol/device thresholds,
+   de-duplication and escalation.
+
+**AI results** (5-fold CV grouped by attacker IP, labels independent of the rules): accuracy
+87.9 %, macro F1 0.834 vs 54.3 % for the rule engine; 1.8 ms per session. See `docs/MODEL_CARD.md`.
 
 ## Quick start
 
 ```bash
-python deploy/make-env.py     # creates .env with strong random passwords; then add DASHBOARD_PASSWORD, Telegram, SMTP
-docker compose up -d --build  # builds the honeypots, API, dashboard and firewall images
-docker compose ps             # every service should be Up / healthy
+python3 deploy/make-env.py        # .env with random passwords
+nano .env                          # DASHBOARD_PASSWORD; optional Telegram / Slack / SMTP / GreyNoise key
+docker compose up -d --build
+docker compose ps                  # everything Up; db-init and auth-init Exited (0)
 ```
 
-Open **http://localhost/** and log in as `admin` with your `DASHBOARD_PASSWORD`. If you left it
-empty, a random password was generated:
+Open **https://localhost/** and sign in (`DASHBOARD_USER` / `DASHBOARD_PASSWORD`).
+Then train the AI on lab traffic and check everything:
 
 ```bash
-docker compose logs auth-init
+RUNS=60 PAR=8 bash tests/gen_training_data.sh        # labelled attack traffic (lab only)
+docker compose --profile train run --rm ml-train     # train + evaluate → ml/models/
+docker compose restart ml_api
+SIM=1 bash tests/stack_check.sh                      # 90+ live checks
 ```
 
-Optional, on a real host:
+Optional: `docker compose --profile monitoring up -d` (Prometheus/Grafana on 127.0.0.1),
+`docker compose --profile llm up -d ollama` (local language model, see the user manual).
 
-```bash
-deploy/get_geoip.sh && docker compose restart api intel      # real GeoIP (offline DB)
-docker compose --profile monitoring up -d                     # Grafana http://127.0.0.1:3000, Prometheus :9090
-```
+## Security design
 
-### Run the demo traffic
+* **Isolation:** the firewall service drops every connection a honeypot opens (internet, LAN,
+  and the Docker host itself); honeypots refuse to run without a fresh firewall heartbeat.
+  The packet capture proves it per session.
+* **Networks:** honeypots see only the honeynet and the data stores. API, ML, dashboard and
+  backup live on a separate internal network the honeypots cannot reach.
+* **Least privilege:** honeypots get no secrets; their database role can only insert evidence;
+  their Redis user can only touch device state. Non-root, `cap_drop: ALL`, read-only root
+  file system, CPU/memory limits, a seccomp profile without 42 risky system calls, and a
+  code-integrity manifest checked at start and hourly (`deploy/integrity.sh` redeploys).
+* **Dashboard:** HTTPS only (TLS 1.2+), session login with 60-minute idle timeout, login
+  lock-out, CSRF protection, strict CSP; the API is never published.
+* **Privacy:** exports pseudonymise attacker IPs; data older than 90 days is deleted.
+* **Passive:** nothing an attacker sends is ever executed or fetched.
 
-```bash
-docker compose --profile sim run --rm attacker                # 11 attack scenarios from inside the honeynet
-python3 tests/simulate_attacks.py --host 127.0.0.1 --confirm-own-honeypot   # or from your machine
-```
-
-Detections appear within 30 s; **Detect now** on the overview page runs a pass at once.
-
-## Network isolation (always on)
-
-The `firewall` service (host network, `CAP_NET_ADMIN`) inserts tagged rules into Docker's
-`DOCKER-USER` chain. Every connection a honeypot tries to open is dropped and logged as
-`HONEYBOT-OUTBOUND-DROP`, except replies to attackers and traffic to the stack's own
-subnets. A second chain, `HONEYBOT-INPUT`, also blocks connections from a honeypot to the Docker
-host itself. The rules are re-checked every 30 s and survive Docker restarts. Honeypots start
-only after the firewall healthcheck passes. To inspect them:
-
-```bash
-docker compose exec firewall firewall.sh status
-```
-
-> Rootless Docker has no `DOCKER-USER` chain. There you would have to set `HONEYBOT_FIREWALL=off`,
-> which runs **without isolation**. Never expose such a setup to the internet.
-
-## Dashboard
-
-| Page | Shows |
-|---|---|
-| Overview | live counters, attack timeline, offline world map with heat layer, top threats, live event feed |
-| Attackers / attacker detail | ranked profiles, campaigns, credentials, commands; full per-IP history, detections, IOCs, samples |
-| Detections | live feed with severity and type filters, MITRE ranking |
-| Devices / device detail | shared device state, sensor history chart and thresholds, lock/unlock log, probed camera stream paths, service health |
-| Sessions / session replay | every connection; attacker input vs honeypot output, with MITRE tags per command |
-| Malware | quarantined samples, YARA families, CPU architectures |
-| IOCs & MITRE | indicators (hits = distinct sightings), STIX 2.1 download, technique coverage |
-| Reports & Alerts | analyst summary, PDF / STIX / CSV / ML-dataset downloads, alert delivery log |
-
-Source and development instructions: `dashboard/README.md`.
-
-## Key API endpoints (all under `/api`, behind the dashboard login)
-
-| Endpoint | Purpose |
-|---|---|
-| `GET /stats`, `/timeline`, `/attacks/recent`, `/map` | overview data |
-| `GET /attackers/top`, `/attackers/{ip}` | attacker ranking and full profile |
-| `GET /detections`, `/mitre/summary`, `/iocs`, `/campaigns`, `/alerts` | threat intel |
-| `GET /devices`, `/devices/{device}` | device state, history, change log |
-| `GET /sessions/list`, `/sessions/{id}` | sessions and replay |
-| `GET /captures`, `/captures/{sha256}` | malware samples (metadata only) |
-| `GET /search?q=` | full-text search over commands and payloads, plus IP and credential |
-| `GET /export/events.csv`, `/export/stix`, `/report`, `/report.pdf` | exports and reports |
-| `GET /ml/summary`, `/ml/dataset.csv` | Module 8 labelled dataset |
-| `GET /metrics` | Prometheus exposition |
-| `POST /detect` | run an intel pass now |
-| `WS /ws` | live push: events, detections, device state |
-
-## Backups
-
-The `backup` service writes `pg_dump` and a sample archive to `./backups` every
-`BACKUP_INTERVAL_HOURS` (SHA-256 verified, keeps `BACKUP_KEEP` sets).
-
-```bash
-docker compose run --rm backup once | list | verify <stamp> | restore <stamp>
-```
-
-A restore verifies the checksums first, then restores the database. Samples are restored
-when the `captures` volume is mounted read-write.
+> Research tool for a controlled environment (scope LI-11). Get supervisor approval before
+> exposing it to the internet, and handle captured samples according to PECA 2016.
 
 ## Repository layout
 
 ```
-common/           db.py (unified logging) · state.py (device state) · fakeshell.py · capture.py · creds.py · schema.py
-ssh_honeypot/ telnet_honeypot/ http_honeypot/ mqtt_honeypot/ rtsp_honeypot/ device_state/
-intel/            engine.py · rules.py · mitre.py · correlate.py · geo.py · yara_scan.py · yara_rules/ · stix.py · report.py
-alerts/           notifier.py · alerts.yaml
-api/              api.py (REST + WebSocket)
-ml/               features.py (Module 8 dataset)
-dashboard/        React + TypeScript SPA (built into the Nginx image)
-deploy/           firewall.sh · auth-init.sh · backup.sh · get_geoip.sh
-monitoring/       prometheus.yml · alerts.yml · grafana/
-nginx/            nginx.conf
-tests/            pytest suites · simulate_attacks.py
-docs/             MILESTONE_70 · TEST_REPORT · ARCHITECTURE · DATA_DICTIONARY · MODEL_CARD · MILESTONE_60
+common/      db (logging, outage spool) · state · fakeshell · capture · limits · guard · integrity · privacy
+*_honeypot/  ssh · telnet · http · mqtt · rtsp (+ video.py, media/camera.h264) · device_state
+intel/       engine · rules · mitre · correlate · geo · yara_scan · clamav · reputation · pcap · stix · report
+ml/          features · ground_truth · train · model · lstm · service (ml_api) · scoring · narrator · model_card
+alerts/      notifier · alerts.yaml          api/   api · auth
+dashboard/   React + TypeScript SPA          nginx/ HTTPS gateway
+deploy/      firewall · db-init · auth_init · backup · pcap · integrity · seccomp/ · make-env · get_geoip
+monitoring/  Prometheus · Grafana            tests/ pytest suites · stack_check · simulator · load/latency
 ```
 
-## Safety & ethics
-
-This is a **research tool for a controlled, isolated environment**, not for production
-networks (scope limitation LI-11).
-
-- The honeypot is **passive**. Captured download URLs are logged as IOCs but **never
-  fetched**. Uploaded samples are stored read-only (0400) in a quarantine volume and **never
-  executed**. The API never serves sample files.
-- Outbound isolation is enforced automatically (see above).
-- The honeypot, API and intel containers run **non-root, `cap_drop: ALL`, `no-new-privileges`**, with
-  CPU/memory limits and a read-only root filesystem.
-- Each service gets only the secrets it needs. Honeypots use the `honeybot_ingest` database role,
-  which can insert evidence but not read, change or delete it (`deploy/db-init.sh`).
-- No credential is stored in the repository. The dashboard hash is generated at start-up
-  (bcrypt).
-- Do not publish raw attacker IPs or credentials outside your report. Handling of captured
-  samples must comply with Pakistan's **PECA 2016** and applicable law (LI-10). Get supervisor
-  approval before exposing the system to the internet.
-- `tests/simulate_attacks.py` is a test harness. Only ever point it at a honeypot you operate.
-
-## Testing
+## Tests
 
 ```bash
-pip install -r requirements-dev.txt
-pytest -q                              # 78 tests (DB-backed ones skip automatically without PostgreSQL)
+pip install -r requirements-dev.txt -r requirements-ml.txt
+OPENBLAS_NUM_THREADS=2 pytest -q              # DB-backed tests skip without PostgreSQL
 cd dashboard && npm ci && npm test && npm run build
-bandit -r . -x ./tests,./dashboard -ll
+SIM=1 bash tests/stack_check.sh               # on the running stack
 ```
 
-Results and the end-to-end Docker test are in **`docs/TEST_REPORT.md`**.
+Results: `docs/TEST_REPORT.md`.

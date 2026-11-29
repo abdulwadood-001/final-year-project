@@ -129,7 +129,8 @@ def risk(force=False):
         try:
             fc = _post("/forecast", {"series": device_series(dev), "last_hour": hour})["forecast"]
         except Exception as e:
-            log.warning("forecast for %s unavailable: %s", dev, e)
+            log.warning("forecast for %s unavailable: %s – retrying in 2 min", dev, e)
+            _last["risk"] = time.time() - 3600 + 120
         r = risk_for(dev, fc)
         execute("""INSERT INTO risk_scores (device, score, level, forecast, factors, parts, model)
                    VALUES (%s,%s,%s,%s,%s::jsonb,%s::jsonb,%s)""",

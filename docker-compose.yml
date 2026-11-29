@@ -35,6 +35,15 @@ networks:
     ipam:
       config:
         - subnet: ${BACKNET_SUBNET:-172.31.77.0/24}
+  # management plane: API, intel, ML, dashboard, backup. Honeypots are NOT on it, so a
+  # compromised honeypot cannot reach the API (which trusts Nginx) or the ML service.
+  appnet:
+    name: honeybot100_appnet
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: ${APPNET_SUBNET:-172.31.78.0/24}
   frontnet:
     name: honeybot100_frontnet
     driver: bridge
@@ -62,7 +71,7 @@ x-honeypot: &honeypot
   # SMTP, Telegram or database-owner secrets in its environment.
   environment:
     DATABASE_URL: postgresql://honeybot_ingest:${DB_INGEST_PASSWORD:?run deploy/make-env.py}@db:5432/${POSTGRES_DB:-honeybot}
-    REDIS_URL: redis://redis:6379/0
+    REDIS_URL: redis://honeypot:${REDIS_HONEYPOT_PASSWORD:?run deploy/make-env.py}@redis:6379/0
     DB_POOL_MAX: "4"
     CAPTURE_DIR: /app/captures
     SPOOL_DIR: /app/data/spool
@@ -102,13 +111,15 @@ x-backend: &backend
 
 x-backend-env: &backend-env
   DATABASE_URL: postgresql://honeybot_app:${DB_APP_PASSWORD:?run deploy/make-env.py}@db:5432/${POSTGRES_DB:-honeybot}
-  REDIS_URL: redis://redis:6379/0
+  REDIS_URL: redis://app:${REDIS_APP_PASSWORD:?run deploy/make-env.py}@redis:6379/0
   SCHEMA_AUTO: "off"                 # db-init owns the schema
   CAPTURE_DIR: /app/captures
   BF_WINDOW_MIN: ${BF_WINDOW_MIN:-10}
   BF_THRESHOLD: ${BF_THRESHOLD:-5}
   INTEL_INTERVAL: ${INTEL_INTERVAL:-30}
   GEO_DEMO_MODE: ${GEO_DEMO_MODE:-false}
+  EXPORT_SALT: ${EXPORT_SALT:?run deploy/make-env.py}
+  RETENTION_DAYS: ${RETENTION_DAYS:-90}
 
 services:
   # ── data stores (internal only) ───────────────────────────────────────────
@@ -122,7 +133,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run deploy/make-env.py}
     volumes:
       - pgdata:/var/lib/postgresql/data
-    networks: [backnet]
+    networks: [backnet, appnet]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -143,7 +154,7 @@ services:
     volumes:
       - ./deploy/db-init.sh:/deploy/db-init.sh:ro
       - ./init.sql:/deploy/init.sql:ro
-    networks: [backnet]
+    networks: [appnet]
     depends_on:
       db: { condition: service_healthy }
     restart: "no"
@@ -153,9 +164,18 @@ services:
     container_name: honeybot100_redis
     restart: unless-stopped
     # internal network only; protected-mode off so the other containers may connect
+    # users instead of one open database (the honeypot user cannot read dashboard sessions,
+    # the detect queue or anything else outside the device state)
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb",
-              "--maxmemory-policy", "allkeys-lru", "--protected-mode", "no"]
-    networks: [backnet]
+              "--maxmemory-policy", "allkeys-lru",
+              "--user", "default", "off",
+              "--user", "app", "on", ">${REDIS_APP_PASSWORD:?run deploy/make-env.py}", "~*", "&*", "+@all",
+              "--user", "honeypot", "on", ">${REDIS_HONEYPOT_PASSWORD:?run deploy/make-env.py}",
+              "resetkeys", "~device:*", "~history:*", "~changes:*", "~hb:*",
+              "resetchannels", "&honeybot:events", "&honeybot:state",
+              "-@all", "+ping", "+hello", "+auth", "+client|setinfo", "+client|setname",
+              "+get", "+setex", "+hget", "+hgetall", "+hset", "+hsetnx", "+lpush", "+ltrim", "+lrange", "+publish"]
+    networks: [backnet, appnet]
 
   # ── outbound isolation (host firewall, fail-closed) ───────────────────────
   firewall:
@@ -201,7 +221,7 @@ services:
     image: clamav/clamav:1.4
     container_name: honeybot100_clamav
     restart: unless-stopped
-    networks: [backnet, egress]        # egress: freshclam signature updates
+    networks: [appnet, egress]        # egress: freshclam signature updates
     volumes: ["clamav_db:/var/lib/clamav"]
     deploy:
       resources:
@@ -265,7 +285,7 @@ services:
       auth-init: { condition: service_completed_successfully }
     command: ["python", "-m", "uvicorn", "api.api:app", "--host", "0.0.0.0", "--port", "5000",
               "--proxy-headers", "--forwarded-allow-ips", "*"]
-    networks: [backnet]
+    networks: [appnet]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:5000/api/health',timeout=3)"]
       interval: 10s
@@ -281,7 +301,7 @@ services:
       <<: *backend-env
     command: ["python", "-m", "uvicorn", "ml.service:app", "--host", "0.0.0.0", "--port", "5100"]
     volumes: ["./ml/models:/app/ml/models:ro"]       # trained with: docker compose run --rm ml-train
-    networks: [backnet]
+    networks: [appnet]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:5100/health',timeout=3)"]
       interval: 15s
@@ -298,7 +318,7 @@ services:
       <<: *backend-env
     command: ["python", "-m", "ml.train"]
     volumes: ["./ml/models:/app/ml/models", "./ml/data:/app/ml/data:ro"]
-    networks: [backnet]
+    networks: [appnet]
     restart: "no"
     deploy:
       resources:
@@ -312,7 +332,7 @@ services:
     profiles: ["llm"]
     restart: unless-stopped
     volumes: ["ollama_models:/root/.ollama"]
-    networks: [backnet]
+    networks: [appnet]
     deploy:
       resources:
         reservations:
@@ -339,7 +359,11 @@ services:
       OLLAMA_URL: ${OLLAMA_URL:-}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.1:8b}
     command: ["python", "intel/engine.py"]
-    networks: [backnet, egress]    # egress: Telegram / SMTP for alerts and daily reports
+    depends_on:
+      db-init: { condition: service_completed_successfully }
+      redis: { condition: service_started }
+      ml_api: { condition: service_healthy }
+    networks: [appnet, egress]    # egress: Telegram / SMTP for alerts and daily reports
 
   # ── dashboard: login init + Nginx (the ONLY public web entry) ─────────────
   auth-init:
@@ -366,7 +390,7 @@ services:
     ports: ["${DASHBOARD_IP:-127.0.0.1}:${DASHBOARD_PORT:-80}:80", "${DASHBOARD_IP:-127.0.0.1}:${DASHBOARD_TLS_PORT:-443}:443"]
     volumes:
       - nginx_auth:/etc/nginx/auth:ro
-    networks: [frontnet, backnet]
+    networks: [frontnet, appnet]
     depends_on:
       auth-init: { condition: service_completed_successfully }
       api: { condition: service_healthy }
@@ -389,7 +413,7 @@ services:
       - captures:/app/captures:ro
       - pcap:/pcap:ro
       - ./deploy/backup.sh:/deploy/backup.sh:ro
-    networks: [backnet]
+    networks: [appnet]
     depends_on:
       db: { condition: service_healthy }
 
@@ -404,7 +428,7 @@ services:
       - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus_data:/prometheus
-    networks: [backnet, frontnet]
+    networks: [appnet, frontnet]
     ports: ["127.0.0.1:9090:9090"]
 
   cadvisor:
@@ -419,7 +443,7 @@ services:
       - /var/run:/var/run:ro
       - /sys:/sys:ro
       - /var/lib/docker/:/var/lib/docker:ro
-    networks: [backnet]
+    networks: [appnet]
 
   grafana:
     image: grafana/grafana:11.1.0
@@ -434,7 +458,7 @@ services:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana_data:/var/lib/grafana
-    networks: [backnet, frontnet]
+    networks: [appnet, frontnet]
     ports: ["127.0.0.1:3000:3000"]
     depends_on: [prometheus]
 

@@ -292,6 +292,9 @@ def _rtsp(monkeypatch):
 
         def write(self, d):
             self.out += d
+
+        async def drain(self):
+            pass
     w = W()
     c = r.RTSPConn(None, w)
     c.authed = True
@@ -306,7 +309,8 @@ def _rtsp(monkeypatch):
 def test_rtsp_needs_setup_and_session(monkeypatch):
     c, call = _rtsp(monkeypatch)
     assert call("PLAY") == 455
-    assert call("SETUP") == 200
+    assert call("SETUP") == 461                                   # UDP: blocked by isolation
+    assert call("SETUP", headers={"transport": "RTP/AVP/TCP;unicast;interleaved=0-1"}) == 200
     assert call("PLAY", headers={"session": "1"}) == 454
     assert call("PLAY", headers={"session": c.rtsp_session + ";timeout=60"}) == 200
     assert call("TEARDOWN", headers={"session": c.rtsp_session}) == 200
@@ -392,7 +396,7 @@ def test_every_detection_type_has_a_class():
     from intel.mitre import TECHNIQUES_BY_TYPE
     from ml.features import TYPE_TO_CLASS, weak_label
     assert set(TECHNIQUES_BY_TYPE) - {"ML_ANOMALY"} == set(TYPE_TO_CLASS)     # ML_ANOMALY is not a rule label
-    assert all(weak_label([t]) != "normal" for t in TECHNIQUES_BY_TYPE)
+    assert all(weak_label([t]) != "normal" for t in TECHNIQUES_BY_TYPE if t != "ML_ANOMALY")
 
 
 def test_ground_truth_and_kappa():

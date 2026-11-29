@@ -96,10 +96,13 @@ def send_slack(text):
 
 
 def _recent_sent(ip, window):
+    # an alert counts as delivered when some channel sent it, or when every channel is
+    # switched off (lab without Telegram/Slack/SMTP); failures never suppress the next one
     rows = fetchall(f"""
-        SELECT severity FROM alerts
-        WHERE ip=%s AND status IN ('sent','disabled')
-          AND ts > NOW() - INTERVAL '{int(window)} minutes'
+        SELECT max(severity) FROM alerts
+        WHERE ip=%s AND channel <> 'dedupe' AND ts > NOW() - INTERVAL '{int(window)} minutes'
+        GROUP BY detection_id
+        HAVING bool_or(status = 'sent') OR bool_and(status = 'disabled')
     """, (ip,))
     return max([SEV_RANK.get(r[0], 0) for r in rows], default=0)
 

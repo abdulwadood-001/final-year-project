@@ -13,7 +13,8 @@ import secrets
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ALWAYS_NEW = {"POSTGRES_PASSWORD", "DB_APP_PASSWORD", "DB_INGEST_PASSWORD"}
+ALWAYS_NEW = {"POSTGRES_PASSWORD", "DB_APP_PASSWORD", "DB_INGEST_PASSWORD", "REDIS_APP_PASSWORD",
+              "REDIS_HONEYPOT_PASSWORD", "EXPORT_SALT"}
 
 
 def read(path):

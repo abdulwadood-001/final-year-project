@@ -263,7 +263,7 @@ def attacker_sessions(limit: int = Query(50, le=500)):
 def session_list(limit: int = Query(50, le=1000), ip: str = None, device: str = None, protocol: str = None,
                  active: bool = False):
     where, params = [], []
-    for col, val in (("ip", ip), ("device", device), ("protocol", protocol)):
+    for col, val in (("s.ip", ip), ("s.device", device), ("s.protocol", protocol)):
         if val:
             where.append(f"{col} = %s")
             params.append(val)
@@ -271,9 +271,12 @@ def session_list(limit: int = Query(50, le=1000), ip: str = None, device: str = 
         where.append("ended_at IS NULL AND started_at > NOW() - INTERVAL '30 minutes'")
     w = ("WHERE " + " AND ".join(where)) if where else ""
     return _iso(fetchdicts(f"""
-        SELECT session_id, ip, src_port, dst_port, device, protocol, started_at, ended_at,
-               auth_attempts, login_success, username, commands, client_version
-        FROM sessions {w} ORDER BY started_at DESC LIMIT %s""", (*params, limit)))
+        SELECT s.session_id, s.ip, s.src_port, s.dst_port, s.device, s.protocol, s.started_at, s.ended_at,
+               s.auth_attempts, s.login_success, s.username, s.commands, s.client_version,
+               m.label AS ml_label, m.confidence AS ml_confidence, m.anomaly AS ml_anomaly
+        FROM sessions s LEFT JOIN ml_results m ON m.session_id = s.session_id
+        {w.replace("ended_at", "s.ended_at").replace("started_at", "s.started_at")} ORDER BY s.started_at DESC LIMIT %s""",
+                           (*params, limit)))
 
 
 @app.get("/api/sessions/{session_id}")
@@ -502,10 +505,13 @@ def csv_safe(v):
 
 
 @app.get("/api/export/events.csv")
-def export_csv(hours: int = Query(24, le=24 * 90)):
+def export_csv(hours: int = Query(24, le=24 * 90), raw_ips: bool = False):
+    from common.privacy import pseudonym
     rows = fetchall(f"""SELECT ts, session_id, ip, src_port, device, protocol, event_type, username, password,
                                success, command, payload FROM events
                         WHERE ts > NOW() - INTERVAL '{int(hours)} hours' ORDER BY id""")
+    if not raw_ips:                                   # FR-TI-09: pseudonymised by default
+        rows = [(r[0], r[1], pseudonym(r[2]), *r[3:]) for r in rows]
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["ts", "session_id", "ip", "src_port", "device", "protocol", "event_type", "username",
@@ -517,11 +523,15 @@ def export_csv(hours: int = Query(24, le=24 * 90)):
 
 
 @app.get("/api/export/events.json")
-def export_json(hours: int = Query(24, le=24 * 90), limit: int = Query(100_000, le=500_000)):
-    """FR-TI-08: raw events as JSON (one array), same columns as the CSV plus the raw details."""
+def export_json(hours: int = Query(24, le=24 * 90), limit: int = Query(100_000, le=500_000), raw_ips: bool = False):
+    """FR-TI-08: raw events as JSON (one array), same columns as the CSV plus the raw details.
+    Attacker IPs are pseudonymised unless raw_ips=true (FR-TI-09)."""
+    from common.privacy import scrub_row
     rows = fetchdicts(f"""SELECT id, ts, session_id, ip, src_port, device, protocol, event_type, username, password,
                                  success, command, payload, raw FROM events
                           WHERE ts > NOW() - INTERVAL '{int(hours)} hours' ORDER BY id LIMIT %s""", (limit,))
+    if not raw_ips:
+        rows = [scrub_row(r) for r in rows]
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
     return Response(json.dumps(_iso(rows), default=str), media_type="application/json",
                     headers={"Content-Disposition": f"attachment; filename=honeybot-events-{stamp}.json"})
@@ -601,9 +611,13 @@ def ml_summary(days: int = Query(30, ge=1, le=365)):
 
 
 @app.get("/api/ml/dataset.csv")
-def ml_dataset(days: int = Query(30, ge=1, le=365)):
+def ml_dataset(days: int = Query(30, ge=1, le=365), raw_ips: bool = False):
     from ml.features import build_dataset, to_csv
-    return Response(to_csv(build_dataset(days)), media_type="text/csv",
+    from common.privacy import scrub_row
+    rows = build_dataset(days)
+    if not raw_ips:
+        rows = [scrub_row(r) for r in rows]
+    return Response(to_csv(rows), media_type="text/csv",
                     headers={"Content-Disposition": "attachment; filename=honeybot_ml_dataset.csv"})
 
 

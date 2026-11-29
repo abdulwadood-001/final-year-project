@@ -359,7 +359,11 @@ def test_kpi_json_export_and_reputation_endpoint():
     k = c.get("/api/kpi?hours=1").json()
     ssh = next(p for p in k["by_protocol"] if p["protocol"] == "SSH")
     assert ssh["sessions"] >= 1 and float(ssh["avg_unique_commands"]) > 0 and k["targets"]["avg_unique_commands"] == 5
-    ev = c.get("/api/export/events.json?hours=1").json()
-    assert any(e["ip"] == ip and e["event_type"] == "command" for e in ev)
+    from common.privacy import pseudonym
+    ev = c.get("/api/export/events.json?hours=1").json()                  # FR-TI-09: pseudonyms by default
+    assert any(e["ip"] == pseudonym(ip) for e in ev) and not any(e["ip"] == ip for e in ev)
+    raw = c.get("/api/export/events.json?hours=1&raw_ips=true").json()
+    assert any(e["ip"] == ip and e["event_type"] == "command" for e in raw)
+    assert ip not in c.get("/api/export/events.csv?hours=1").text
     assert "reputation" in c.get(f"/api/attackers/{ip}").json()
     assert c.get("/api/sessions/00000000-0000-0000-0000-000000000000/pcap").status_code == 404

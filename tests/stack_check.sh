@@ -38,6 +38,19 @@ t "honeypot cannot reach the Docker host ($GW:18999)" not conn ssh_honeypot "$GW
 docker rm -f hb_host_probe >/dev/null 2>&1
 t "firewall check passes" dc exec -T firewall firewall.sh check
 
+echo "== management plane is out of reach of the honeypots"
+for s in api ml_api nginx; do
+    IP=$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{if eq $k "honeybot100_appnet"}}{{$v.IPAddress}}{{end}}{{end}}' "$(dc ps -q $s)")
+    PORTN=$(case $s in api) echo 5000;; ml_api) echo 5100;; nginx) echo 443;; esac)
+    t "honeypot cannot reach $s ($IP:$PORTN)" not conn ssh_honeypot "$IP" "$PORTN"
+done
+rds() { dc exec -T ssh_honeypot python -c "import os,sys,redis; r=redis.Redis.from_url(os.environ['REDIS_URL']); exec(sys.argv[1])" "$1"; }
+t "honeypot Redis user can update device state"   rds "r.hset('device:sensor','probe','1'); r.hdel" 
+t "honeypot Redis user cannot read sessions"      not rds "r.get('auth:session:x')"
+t "honeypot Redis user cannot list keys"          not rds "r.keys('*')"
+t "honeypot Redis user cannot queue Detect now"   not rds "r.rpush('honeybot:detect:requests','x')"
+t "anonymous Redis access is off"                 not dc exec -T ssh_honeypot python -c "import redis; redis.Redis(host='redis').ping()"
+
 echo "== secrets and privileges"
 for s in ssh_honeypot telnet_honeypot http_honeypot mqtt_honeypot rtsp_honeypot device_state; do
     t "$s has no foreign secrets" not sh -c "docker compose exec -T $s env | grep -E 'POSTGRES_PASSWORD|DASHBOARD|SMTP|TELEGRAM|DB_APP'"
