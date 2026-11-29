@@ -203,6 +203,9 @@ export type SessionRow = {
   username: string | null;
   commands: number;
   client_version: string | null;
+  ml_label?: string | null;
+  ml_confidence?: number | null;
+  ml_anomaly?: number | null;
 };
 
 export type StateChange = { ts: string; actor: string; fields: Record<string, string> };

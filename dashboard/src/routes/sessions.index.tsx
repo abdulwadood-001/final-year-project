@@ -9,6 +9,7 @@ import {
   Pills,
 } from "@/components/dashboard/ui";
 import { useSessions, PROTOCOLS, shortId } from "@/lib/api";
+import { ClassBadge } from "@/components/dashboard/ai-views";
 import { pageHead } from "@/lib/head";
 
 export const Route = createFileRoute("/sessions/")({
@@ -72,6 +73,7 @@ function Sessions() {
                     <th className="px-3 py-2.5 font-medium">Status</th>
                     <th className="px-3 py-2.5 text-right font-medium">Auth</th>
                     <th className="px-3 py-2.5 text-right font-medium">Cmds</th>
+                    <th className="px-3 py-2.5 font-medium">AI class</th>
                     <th className="px-5 py-2.5 font-medium">Client</th>
                   </tr>
                 </thead>
@@ -122,6 +124,19 @@ function Sessions() {
                         {s.login_success && <span className="ml-1 text-sev-critical">✓</span>}
                       </td>
                       <td className="px-3 py-3 text-right tabular-nums">{s.commands}</td>
+                      <td className="px-3 py-3 font-sans">
+                        {s.ml_label ? (
+                          <ClassBadge
+                            r={{
+                              label: s.ml_label,
+                              confidence: s.ml_confidence ?? 0,
+                              anomaly: s.ml_anomaly ?? 0,
+                            }}
+                          />
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </td>
                       <td
                         className="max-w-0 truncate px-5 py-3 text-muted-foreground"
                         style={{ maxWidth: 240 }}
