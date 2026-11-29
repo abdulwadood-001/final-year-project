@@ -35,3 +35,15 @@
 Not tested yet: a clean image build (the package index was unreachable from containers on that day, so
 the test images reuse the dependency layers of v0.7 with identical pinned versions), a native Linux
 host, Node/dashboard tests, real Telegram/e-mail delivery, load.
+
+## Days 4–8 (final milestone, 30 November 2026)
+
+Module 8 (XGBoost, Isolation Forest, NumPy LSTM, LLM narrator, ml_api), HTTPS dashboard with
+session login, ClamAV, packet capture per session, GreyNoise, Slack, per-protocol/device alert
+thresholds, seccomp profile, code-integrity checks with redeploy, firewall heartbeat guard,
+management network and Redis ACL users, real H.264 camera video, boot sequence, KPIs, JSON
+export, pseudonymised exports and 90-day retention, AI analysis page and dashboard panels.
+Defects found and fixed on the way: BusyBox refused empty backup archives; the integrity check
+treated mount points as changes; a "disabled" alert channel suppressed later alerts; the first
+forecast ran before ml_api was ready; risk reasons showed ratios against zero activity.
+Results: `docs/TEST_REPORT.md`, `docs/MODEL_CARD.md`, `docs/REQUIREMENTS_STATUS.md`.

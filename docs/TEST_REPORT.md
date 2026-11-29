@@ -9,7 +9,7 @@ approval and is not part of these results.
 
 | Suite | Where | Result |
 |---|---|---|
-| Backend (`pytest`, 8 files) | Linux container, Python 3.12, the pinned versions, PostgreSQL 16, Redis 7.2, YARA | **160 passed, 0 failed, 0 skipped** (2 min 17 s) |
+| Backend (`pytest`, 7 files) | Linux container, Python 3.12, the pinned versions, PostgreSQL 16, Redis 7.2, YARA | **160 passed, 0 failed, 0 skipped** (2 min 17 s) |
 | Dashboard unit tests (`vitest`) | Node 22 container | **17 passed** |
 | Dashboard type-check (strict TS) and lint | Node 22 container | 0 errors, 0 problems |
 | Live stack check (`SIM=1 bash tests/stack_check.sh`) | the running stack | **91 of 92 passed** – the failure was a real finding (see §3) and passed after the script redeployed the container |

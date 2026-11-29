@@ -104,7 +104,11 @@ def risk_for(device, forecast):
     score = int(round(min(100.0, sev_pts + trend_pts + anom_pts + comp_pts)))
     factors = []
     if trend_pts >= 3:
-        factors.append(f"activity expected to rise {trend:.1f}x over the next 6 h ({expected6:.0f} vs {prev:.0f} events)")
+        if prev < 1:
+            factors.append(f"about {expected6:.0f} events expected in the next 6 h after a quiet period")
+        else:
+            factors.append(f"activity expected to rise {min(trend, 99):.1f}x over the next 6 h "
+                           f"({expected6:.0f} vs {prev:.0f} events)")
     if dets:
         worst = max(dets, key=lambda d: SEV.get(d[1], 0))
         factors.append(f"{sum(d[2] for d in dets)} detections in 6 h, worst {worst[1]} {worst[0]}")

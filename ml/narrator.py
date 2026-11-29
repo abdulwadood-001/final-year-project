@@ -142,6 +142,10 @@ ADVICE = {
 }
 
 
+def _n(k, word):
+    return f"{k} {word}" + ("" if k == 1 else "s")
+
+
 def template(summary):
     """Deterministic fallback with the same three-paragraph structure."""
     if summary["type"] == "daily":
@@ -165,13 +169,15 @@ def template(summary):
     p1 = (f"{s['attacker_ip']}" + (f" ({s['location'].get('city') or ''} {s['location'].get('country') or ''})".replace("( ", "(")
                                    if s.get("location") else "")
           + f" attacked the emulated {s['device']} over {s['protocol']} on {s['start'][:16]}. Severity: {s['severity']}. "
-          + (f"It tried {len(s['credentials_tried'])} passwords and got in with {worked[0]['user']}/{worked[0]['password']}. "
-             if worked else f"It tried {len(s['credentials_tried'])} passwords without success. " if s["credentials_tried"] else ""))
+          + (f"It tried {_n(len(s['credentials_tried']), 'password')} and got in with "
+             f"{worked[0]['user']}/{worked[0]['password']}. "
+             if worked else f"It tried {_n(len(s['credentials_tried']), 'password')} without success. "
+             if s["credentials_tried"] else ""))
     techs = sorted({m for d in s["detections"] for m in d["mitre"]})
     p2 = ("The activity matched " + ", ".join(sorted({d['type'] for d in s['detections']})) +
           (f" (MITRE ATT&CK {', '.join(techs[:6])})" if techs else "") + ". " if s["detections"] else "")
     if s["commands"]:
-        p2 += f"It ran {len(s['commands'])} commands, starting with '{s['commands'][0]}'. "
+        p2 += f"It ran {_n(len(s['commands']), 'command')}, starting with '{s['commands'][0]}'. "
     if s["iocs"]:
         p2 += "Indicators: " + ", ".join(i["value"] for i in s["iocs"][:3]) + ". "
     if s.get("ml"):
