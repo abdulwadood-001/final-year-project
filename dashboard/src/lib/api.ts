@@ -20,6 +20,12 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new ApiError("API unreachable — is the honeybot_api container running?", 0);
   }
+  if (res.status === 401 && typeof window !== "undefined") {
+    // session ended (60 min without activity): back to the sign-in page, then here again
+    const next = window.location.pathname + window.location.search;
+    window.location.assign(`/auth/login?next=${encodeURIComponent(next)}`);
+    throw new ApiError("signed out – redirecting to the sign-in page", 401);
+  }
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -254,6 +260,8 @@ export type SessionDetail = {
   events: SessionEvent[];
   detections: Detection[];
   samples: Pick<Sample, "sha256" | "filename" | "size" | "mime_type" | "arch" | "yara_result">[];
+  ml?: import("./ai").MlResult | null;
+  narrative?: import("./ai").Narrative | null;
 };
 
 export type AttackerDetail = {

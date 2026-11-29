@@ -193,6 +193,50 @@ CREATE TABLE IF NOT EXISTS intel_state (
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- ── v1.0: Module 8 (AI) results ───────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS ml_results (            -- FR-TI-01: classification per session
+    session_id    UUID PRIMARY KEY,
+    ts            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    ip            TEXT,
+    device        TEXT,
+    protocol      TEXT,
+    label         TEXT NOT NULL,                   -- one of the six classes
+    confidence    REAL NOT NULL,
+    probs         JSONB NOT NULL DEFAULT '{}'::jsonb,
+    anomaly       REAL NOT NULL,                   -- Isolation Forest novelty 0..1
+    is_anomaly    BOOLEAN NOT NULL DEFAULT FALSE,
+    rule_label    TEXT,                            -- weak label from the rules, for comparison
+    model_version TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ml_results_ts    ON ml_results(ts);
+CREATE INDEX IF NOT EXISTS idx_ml_results_label ON ml_results(label, ts);
+
+CREATE TABLE IF NOT EXISTS ml_narratives (         -- FR-AI-09..12: LLM / template reports
+    id        BIGSERIAL PRIMARY KEY,
+    ts        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    scope     TEXT NOT NULL,                       -- session | daily
+    ref       TEXT NOT NULL,                       -- session id or date
+    severity  TEXT,
+    text      TEXT NOT NULL,
+    source    TEXT NOT NULL,                       -- llm:<model> | template
+    input     JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS idx_narratives_ts ON ml_narratives(ts);
+CREATE INDEX IF NOT EXISTS idx_narratives_ref ON ml_narratives(scope, ref);
+
+CREATE TABLE IF NOT EXISTS risk_scores (           -- FR-AI-13..15: hourly device risk
+    id        BIGSERIAL PRIMARY KEY,
+    ts        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    device    TEXT NOT NULL,
+    score     INTEGER NOT NULL,
+    level     TEXT NOT NULL,
+    forecast  JSONB,                               -- LSTM: expected events for the next hours
+    factors   JSONB NOT NULL DEFAULT '[]'::jsonb,  -- plain-language reasons
+    parts     JSONB NOT NULL DEFAULT '{}'::jsonb,
+    model     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_risk_device_ts ON risk_scores(device, ts);
+
 -- ── Backwards-compatible views (old per-protocol tables) ────────────────────
 CREATE OR REPLACE VIEW ssh_attempts AS
     SELECT id, ts AS timestamp, ip, src_port AS port, username, password,

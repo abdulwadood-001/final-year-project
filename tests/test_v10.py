@@ -391,7 +391,7 @@ def test_pdf_survives_markup_in_attacker_text():
 def test_every_detection_type_has_a_class():
     from intel.mitre import TECHNIQUES_BY_TYPE
     from ml.features import TYPE_TO_CLASS, weak_label
-    assert set(TECHNIQUES_BY_TYPE) == set(TYPE_TO_CLASS)
+    assert set(TECHNIQUES_BY_TYPE) - {"ML_ANOMALY"} == set(TYPE_TO_CLASS)     # ML_ANOMALY is not a rule label
     assert all(weak_label([t]) != "normal" for t in TECHNIQUES_BY_TYPE)
 
 

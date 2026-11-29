@@ -31,6 +31,7 @@ types:
   MULTI_PROTOCOL_ATTACK:    { enabled: true,  min_severity: CRITICAL }
   VIDEO_STREAM_ACCESS:      { enabled: true,  min_severity: MEDIUM }
   DENIAL_OF_VIEW:           { enabled: true,  min_severity: HIGH }
+  ML_ANOMALY:               { enabled: true,  min_severity: HIGH }      # Module 8: Isolation Forest novelty >= 0.9
 
 channels:
   telegram: { enabled: true }   # needs TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID in .env

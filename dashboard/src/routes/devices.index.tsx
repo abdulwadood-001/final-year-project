@@ -9,6 +9,8 @@ import {
   QueryState,
 } from "@/components/dashboard/ui";
 import { useDevices } from "@/lib/api";
+import { useRisk } from "@/lib/ai";
+import { RiskMeter } from "@/components/dashboard/ai-views";
 import { pageHead } from "@/lib/head";
 import { headline } from "@/components/dashboard/device-views";
 
@@ -29,6 +31,7 @@ const SHOWN: Record<string, string[]> = {
 
 function Devices() {
   const q = useDevices();
+  const risk = useRisk();
   return (
     <div className="bg-grid min-h-screen p-4 md:p-6">
       <PageHeader
@@ -114,10 +117,17 @@ function Devices() {
                       </div>
                     </dl>
 
+                    <div className="mt-4 rounded-md border border-border/60 p-3">
+                      <p className="mb-1.5 text-[10px] uppercase tracking-widest text-muted-foreground">
+                        AI risk (next 6 h)
+                      </p>
+                      <RiskMeter r={risk.data?.find((r) => r.device === key)} compact />
+                    </div>
                     <div className="mt-4 rounded-md border border-border/60 bg-background/60 p-3">
                       <p className="mb-1.5 text-[10px] uppercase tracking-widest text-muted-foreground">
                         Live state (Redis)
                       </p>
+
                       <div className="space-y-1 font-mono text-xs">
                         {(SHOWN[key] ?? Object.keys(d.state)).map((k) => (
                           <p key={k} className="flex justify-between gap-3">

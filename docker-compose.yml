@@ -47,6 +47,7 @@ volumes:
   nginx_auth:    # bcrypt dashboard credentials written by auth-init
   prometheus_data:
   grafana_data:
+  ollama_models:
 
 x-honeypot: &honeypot
   build: { context: ., dockerfile: Dockerfile.honeypot }
@@ -213,6 +214,12 @@ services:
     container_name: honeybot100_api
     environment:
       <<: *backend-env
+    volumes: ["./geoip:/app/geoip:ro", "captures:/app/captures:ro", "./ml/models:/app/ml/models:ro",
+              "nginx_auth:/etc/honeybot-auth:ro"]
+    depends_on:
+      db-init: { condition: service_completed_successfully }
+      redis: { condition: service_started }
+      auth-init: { condition: service_completed_successfully }
     command: ["python", "-m", "uvicorn", "api.api:app", "--host", "0.0.0.0", "--port", "5000",
               "--proxy-headers", "--forwarded-allow-ips", "*"]
     networks: [backnet]
@@ -222,6 +229,51 @@ services:
       timeout: 5s
       retries: 12
       start_period: 10s
+
+  # ── Module 8: model inference microservice (FR-AI-05) ─────────────────────
+  ml_api:
+    <<: *backend
+    container_name: honeybot100_ml
+    environment:
+      <<: *backend-env
+    command: ["python", "-m", "uvicorn", "ml.service:app", "--host", "0.0.0.0", "--port", "5100"]
+    volumes: ["./ml/models:/app/ml/models:ro"]       # trained with: docker compose run --rm ml-train
+    networks: [backnet]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:5100/health',timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 10s
+
+  # one-shot training job:  docker compose run --rm ml-train
+  ml-train:
+    <<: *backend
+    container_name: honeybot100_ml_train
+    profiles: ["train"]
+    environment:
+      <<: *backend-env
+    command: ["python", "-m", "ml.train"]
+    volumes: ["./ml/models:/app/ml/models", "./ml/data:/app/ml/data:ro"]
+    networks: [backnet]
+    restart: "no"
+    deploy:
+      resources:
+        limits: { cpus: "4", memory: 3G }
+
+  # optional local LLM for the threat narrator:  docker compose --profile llm up -d ollama
+  #                                              docker compose exec ollama ollama pull llama3.1:8b
+  ollama:
+    image: ollama/ollama:0.12.6
+    container_name: honeybot100_ollama
+    profiles: ["llm"]
+    restart: unless-stopped
+    volumes: ["ollama_models:/root/.ollama"]
+    networks: [backnet]
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
 
   intel:
     <<: *backend
@@ -237,20 +289,26 @@ services:
       SMTP_FROM: ${SMTP_FROM:-honeybot@localhost}
       ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
       REPORT_HOUR_UTC: ${REPORT_HOUR_UTC:-6}
+      ML_API_URL: http://ml_api:5100
+      OLLAMA_URL: ${OLLAMA_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.1:8b}
     command: ["python", "intel/engine.py"]
     networks: [backnet, egress]    # egress: Telegram / SMTP for alerts and daily reports
 
   # ── dashboard: login init + Nginx (the ONLY public web entry) ─────────────
   auth-init:
-    image: httpd:2.4-alpine
+    image: honeybot/honeypot:1.0          # has Python, bcrypt (crypt) and cryptography
+    build: { context: ., dockerfile: Dockerfile.honeypot }
     container_name: honeybot100_auth_init
+    user: "0"                              # writes the volume and hands .htpasswd to the API user
     environment:
       DASHBOARD_USER: ${DASHBOARD_USER:-admin}
       DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
-    entrypoint: ["/bin/sh", "/deploy/auth-init.sh"]
+      DASHBOARD_HOSTNAME: ${DASHBOARD_HOSTNAME:-}
+    command: ["python", "/deploy/auth_init.py"]
     volumes:
       - nginx_auth:/auth
-      - ./deploy/auth-init.sh:/deploy/auth-init.sh:ro
+      - ./deploy/auth_init.py:/deploy/auth_init.py:ro
     network_mode: none
     restart: "no"
 
@@ -259,7 +317,7 @@ services:
     image: honeybot/dashboard:1.0
     container_name: honeybot100_nginx
     restart: unless-stopped
-    ports: ["${DASHBOARD_IP:-127.0.0.1}:${DASHBOARD_PORT:-80}:80"]
+    ports: ["${DASHBOARD_IP:-127.0.0.1}:${DASHBOARD_PORT:-80}:80", "${DASHBOARD_IP:-127.0.0.1}:${DASHBOARD_TLS_PORT:-443}:443"]
     volumes:
       - nginx_auth:/etc/nginx/auth:ro
     networks: [frontnet, backnet]

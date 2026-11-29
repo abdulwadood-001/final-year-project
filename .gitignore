@@ -20,3 +20,5 @@ spool/
 *.bak
 *.zip
 .tanstack/
+ml/models/*.npz
+ml/models/classifier.json

@@ -1,7 +1,7 @@
 """
 HoneyBot-IoT — REST + WebSocket API (dashboard backend), v1.0
 
-Reachable ONLY through Nginx (basic auth); port 5000 is not published.
+Reachable ONLY through Nginx (HTTPS + session login); port 5000 is not published.
 All queries run on the unified `events` / `sessions` store.
 
 v0.7 additions
@@ -50,7 +50,12 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="HoneyBot-IoT API", version=VERSION, lifespan=lifespan,
-              description="Threat-intelligence API of the HoneyBot-IoT multi-protocol IoT honeypot.")
+              docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json",
+              description="Threat-intelligence API of the HoneyBot-IoT multi-protocol IoT honeypot. "
+                          "Reachable only through Nginx after signing in (session cookie).")
+
+from api.auth import router as auth_router      # noqa: E402  (login, session check for Nginx)
+app.include_router(auth_router)
 
 PROTOCOLS = ["SSH", "Telnet", "HTTP", "MQTT", "RTSP"]
 ACTIVITY = ("auth", "command", "http_request", "mqtt_publish", "mqtt_subscribe", "rtsp_request",
@@ -282,7 +287,12 @@ def session_detail(session_id: str):
                          FROM detections WHERE session_id::text = %s""", (session_id,))
     samples = fetchdicts("""SELECT sha256, filename, size, mime_type, arch, source, yara_result
                             FROM file_captures WHERE session_id::text = %s""", (session_id,))
-    return {"session": _iso(s)[0], "events": _iso(events), "detections": _iso(dets), "samples": _iso(samples)}
+    ml = fetchdicts("""SELECT label, confidence, probs, anomaly, is_anomaly, rule_label, model_version
+                       FROM ml_results WHERE session_id::text = %s""", (session_id,))
+    story = fetchdicts("""SELECT ts, text, source FROM ml_narratives WHERE scope='session' AND ref=%s
+                          ORDER BY ts DESC LIMIT 1""", (session_id,))
+    return {"session": _iso(s)[0], "events": _iso(events), "detections": _iso(dets), "samples": _iso(samples),
+            "ml": ml[0] if ml else None, "narrative": _iso(story)[0] if story else None}
 
 
 @app.get("/api/map")
@@ -535,6 +545,82 @@ def ml_dataset(days: int = Query(30, ge=1, le=365)):
     from ml.features import build_dataset, to_csv
     return Response(to_csv(build_dataset(days)), media_type="text/csv",
                     headers={"Content-Disposition": "attachment; filename=honeybot_ml_dataset.csv"})
+
+
+# ── Module 8 results (AI threat summary panel, FR-DB-05) ────────────────────
+def _ml_meta():
+    p = os.path.join(os.environ.get("ML_MODEL_DIR", os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "ml", "models")), "metadata.json")
+    try:
+        with open(p, encoding="utf-8") as f:
+            m = json.load(f)
+        return {k: m.get(k) for k in ("version", "classes", "anomaly_threshold", "evaluation")}
+    except (OSError, ValueError):
+        return None
+
+
+@app.get("/api/ml/model")
+def ml_model():
+    m = _ml_meta()
+    if not m:
+        raise HTTPException(404, "no trained model – run: docker compose run --rm ml_api python -m ml.train")
+    return m
+
+
+@app.get("/api/ml/results")
+def ml_results(limit: int = Query(100, le=1000), label: str = None, anomalous: bool = False,
+               min_confidence: float = Query(0.0, ge=0, le=1), hours: int = Query(24 * 7, ge=1, le=24 * 90),
+               ip: str = None, device: str = None):
+    where, params = ["ts > NOW() - make_interval(hours => %s)", "confidence >= %s"], [hours, min_confidence]
+    for col, val in (("label", label), ("ip", ip), ("device", device)):
+        if val:
+            where.append(f"{col} = %s")
+            params.append(val)
+    if anomalous:
+        where.append("is_anomaly")
+    return _iso(fetchdicts(f"""SELECT session_id, ts, ip, device, protocol, label, confidence, probs, anomaly,
+                                      is_anomaly, rule_label, model_version
+                               FROM ml_results WHERE {' AND '.join(where)} ORDER BY ts DESC LIMIT %s""",
+                           (*params, limit)))
+
+
+@app.get("/api/ai/summary")
+def ai_summary(hours: int = Query(24, ge=1, le=24 * 30)):
+    classes = fetchdicts("""SELECT label, COUNT(*) AS sessions, round(avg(confidence)::numeric, 3) AS avg_confidence,
+                                   COUNT(*) FILTER (WHERE is_anomaly) AS anomalous,
+                                   COUNT(*) FILTER (WHERE rule_label IS NOT NULL AND rule_label <> label) AS disagree_with_rules
+                            FROM ml_results WHERE ts > NOW() - make_interval(hours => %s)
+                            GROUP BY label ORDER BY 2 DESC""", (hours,))
+    briefing = fetchdicts("""SELECT ts, ref, severity, text, source FROM ml_narratives WHERE scope='daily'
+                             ORDER BY ts DESC LIMIT 1""")
+    from ml.scoring import latest_risk
+    return {"hours": hours, "classes": classes, "model": _ml_meta(), "risk": _iso(latest_risk()),
+            "briefing": _iso(briefing)[0] if briefing else None,
+            "top_anomalies": _iso(fetchdicts("""SELECT session_id, ts, ip, device, protocol, label, confidence, anomaly
+                                                FROM ml_results WHERE ts > NOW() - make_interval(hours => %s)
+                                                ORDER BY anomaly DESC LIMIT 8""", (hours,)))}
+
+
+@app.get("/api/ai/narratives")
+def ai_narratives(limit: int = Query(20, le=200), scope: str = None, ref: str = None):
+    where, params = [], []
+    for col, val in (("scope", scope), ("ref", ref)):
+        if val:
+            where.append(f"{col} = %s")
+            params.append(val)
+    w = ("WHERE " + " AND ".join(where)) if where else ""
+    return _iso(fetchdicts(f"""SELECT id, ts, scope, ref, severity, text, source FROM ml_narratives {w}
+                               ORDER BY ts DESC LIMIT %s""", (*params, limit)))
+
+
+@app.get("/api/risk")
+def risk_scores(device: str = None, hours: int = Query(48, ge=1, le=24 * 30)):
+    if device:
+        return _iso(fetchdicts("""SELECT ts, device, score, level, forecast, factors, parts, model FROM risk_scores
+                                  WHERE device=%s AND ts > NOW() - make_interval(hours => %s) ORDER BY ts""",
+                               (device, hours)))
+    from ml.scoring import latest_risk
+    return _iso(latest_risk())
 
 
 # ── Prometheus metrics (scope M7 resource / service monitoring) ─────────────

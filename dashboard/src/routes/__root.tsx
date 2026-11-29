@@ -11,11 +11,13 @@ import {
 } from "@tanstack/react-router";
 import {
   Activity,
+  BrainCircuit,
   Bug,
   Crosshair,
   FileText,
   Fingerprint,
   LayoutDashboard,
+  LogOut,
   MonitorSmartphone,
   ScrollText,
   Search,
@@ -36,6 +38,7 @@ const NAV = [
   { to: "/sessions", label: "Sessions", icon: ScrollText },
   { to: "/malware", label: "Malware", icon: Bug },
   { to: "/iocs", label: "IOCs & MITRE", icon: Fingerprint },
+  { to: "/ai", label: "AI analysis", icon: BrainCircuit },
   { to: "/reports", label: "Reports & Alerts", icon: FileText },
 ] as const;
 
@@ -167,9 +170,19 @@ function StatusFooter() {
             ? "checking services…"
             : `${up}/${total} services online`}
       </div>
-      <p className="font-mono text-[10px] text-muted-foreground/60">
-        milestone 70% · v{stats.data?.version ?? "0.7"}
-      </p>
+      <div className="flex items-center justify-between">
+        <p className="font-mono text-[10px] text-muted-foreground/60">
+          v{stats.data?.version ?? "1.0"}
+        </p>
+        <form method="post" action="/auth/logout">
+          <button
+            type="submit"
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] hover:bg-accent hover:text-foreground"
+          >
+            <LogOut className="size-3" /> Sign out
+          </button>
+        </form>
+      </div>
     </div>
   );
 }

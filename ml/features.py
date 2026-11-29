@@ -58,7 +58,7 @@ RULE_FEATURES = {
 
 FEATURE_SQL = """
 WITH s AS (
-    SELECT * FROM sessions WHERE started_at > NOW() - INTERVAL '{days} days'
+    SELECT * FROM sessions WHERE started_at > NOW() - INTERVAL '{days} days' {only}
     ORDER BY started_at DESC LIMIT {limit}
 ),
 ev AS (
@@ -172,6 +172,7 @@ META_COLS = ["session_id", "ip", "protocol", "device", "started_at"]
 
 
 def weak_label(attack_types):
+    # ML_ANOMALY comes from the model itself; it must never become a training label
     classes = {TYPE_TO_CLASS[t] for t in (attack_types or []) if t in TYPE_TO_CLASS}
     for c in CLASS_PRIORITY:
         if c in classes:
@@ -187,8 +188,15 @@ def entropy(text):
     return round(-sum(c / n * math.log2(c / n) for c in Counter(text).values()), 3)
 
 
-def build_dataset(days=30, limit=200_000):
-    rows = fetchdicts(FEATURE_SQL.format(days=int(days), limit=int(limit)))
+def build_dataset(days=30, limit=200_000, session_ids=None):
+    """One feature row per session. `session_ids` limits it to those sessions (online scoring)."""
+    if session_ids is not None:
+        if not session_ids:
+            return []
+        rows = fetchdicts(FEATURE_SQL.format(days=int(days), limit=int(limit),
+                                             only="AND session_id = ANY(%s::uuid[])"), (list(session_ids),))
+    else:
+        rows = fetchdicts(FEATURE_SQL.format(days=int(days), limit=int(limit), only=""))
     for r in rows:
         r["cmd_entropy"] = entropy(r.pop("cmd_text", "") or "")
         r["label"] = weak_label(r.get("attack_types"))

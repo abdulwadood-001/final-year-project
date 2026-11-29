@@ -9,6 +9,8 @@ Every INTEL_INTERVAL seconds:
   4. correlate attackers, GeoIP, campaigns, IOCs          (intel/correlate.py)
   5. send alerts for new detections (threshold + dedupe)  (alerts/notifier.py)
   6. once a day: e-mail the daily threat summary report    (intel/report.py)
+  7. Module 8: classify finished sessions, novelty alerts,
+     hourly device risk, LLM narratives                     (ml/scoring.py → ml_api)
 """
 
 import os
@@ -27,6 +29,7 @@ from alerts import notifier
 
 INTERVAL = int(os.environ.get("INTEL_INTERVAL", 30))
 BUCKET_MIN = int(os.environ.get("DETECTION_BUCKET_MIN", 60))
+ML_ENABLED = os.environ.get("ML_ENABLED", "on").lower() != "off"
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | intel | %(message)s")
 log = logging.getLogger("intel")
@@ -112,6 +115,14 @@ def run_once():
     except Exception as e:
         log.error("YARA scan failed: %s", e)
     dets = rules.run_rules()
+    ml = {}
+    if ML_ENABLED:
+        from ml import scoring
+        ml = scoring.run()
+        try:
+            dets += scoring.anomaly_detections()
+        except Exception as e:
+            log.warning("ML anomaly detections skipped: %s", e)
     new = store(dets)
     publish(new)
     try:
@@ -136,7 +147,7 @@ def run_once():
     log.info("pass: %d samples scanned, %d matches, %d new detections, %d escalated, %d alerts, %.2fs",
              scanned, len(dets), fresh, len(new) - fresh, sent, time.time() - t0)
     return {"samples_scanned": scanned, "matches": len(dets), "new_detections": fresh,
-            "escalated": len(new) - fresh, "alerts_sent": sent}
+            "escalated": len(new) - fresh, "alerts_sent": sent, **ml}
 
 
 # ── "Detect now" ────────────────────────────────────────────────────────────

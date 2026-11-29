@@ -10,6 +10,7 @@ import {
 } from "@/components/dashboard/ui";
 import { useSession, shortId, fmtBytes, isMalicious, fmtTime } from "@/lib/api";
 import { toReplay } from "@/lib/replay";
+import { ClassBadge, NarrativeText } from "@/components/dashboard/ai-views";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/sessions/$sessionId")({
@@ -98,6 +99,23 @@ function SessionDetail() {
                   client: <span className="text-foreground">{s.client_version}</span>
                 </p>
               )}
+
+              <div className="mt-4 grid gap-4 lg:grid-cols-3">
+                <Panel
+                  title="AI classification"
+                  subtitle={d.ml?.model_version ? `model ${d.ml.model_version}` : "Module 8"}
+                >
+                  <ClassBadge r={d.ml} />
+                  {d.ml && (
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      Rule engine says: {d.ml.rule_label ?? "—"} · novelty {d.ml.anomaly.toFixed(2)}
+                    </p>
+                  )}
+                </Panel>
+                <Panel title="Incident report" className="lg:col-span-2">
+                  <NarrativeText n={d.narrative} />
+                </Panel>
+              </div>
 
               {(d.detections.length > 0 || d.samples.length > 0) && (
                 <div className="mt-4 grid gap-4 lg:grid-cols-2">

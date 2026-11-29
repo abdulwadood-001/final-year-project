@@ -69,6 +69,7 @@ TECHNIQUES_BY_TYPE = {
     "MULTI_PROTOCOL_ATTACK":   ["T1046", "T1110"],
     "VIDEO_STREAM_ACCESS":     ["T1125", "T1078.001"],
     "DENIAL_OF_VIEW":          ["T0815"],
+    "ML_ANOMALY":              [],              # novelty, by definition not a known technique
 }
 
 COMMAND_RULES = [

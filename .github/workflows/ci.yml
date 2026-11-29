@@ -34,7 +34,7 @@ jobs:
       - name: Security lint (bandit)
         run: bandit -r . -x ./tests,./dashboard -lll     # fail only on high-severity
       - name: Shell scripts
-        run: bash -n deploy/firewall.sh && for f in backup auth-init db-init; do sh -n deploy/$f.sh; done
+        run: bash -n deploy/firewall.sh && for f in backup db-init; do sh -n deploy/$f.sh; done
 
   dashboard:
     runs-on: ubuntu-latest
