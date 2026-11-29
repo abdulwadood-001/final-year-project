@@ -28,6 +28,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from common.db import Session, install_shutdown_handler
 from common.state import STATE, start_heartbeat
+from common.guard import wait_for_firewall
+from common import integrity
 from common.creds import is_weak
 from common import capture
 from common.limits import ConnLimiter
@@ -438,6 +440,8 @@ def serve(conn, addr):
 
 def main():
     install_shutdown_handler()
+    wait_for_firewall()                 # fail closed: no isolation, no honeypot
+    integrity.guard()                   # exits if the code is not the clean image
     STATE.init_defaults()
     start_heartbeat("mqtt", port=PORT, device="smartlock,sensor", protocol="MQTT")
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

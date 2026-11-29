@@ -33,6 +33,8 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response, RedirectResp
 
 from common.db import Session, install_shutdown_handler
 from common.state import STATE, start_heartbeat
+from common.guard import wait_for_firewall
+from common import integrity
 from common.creds import is_weak
 from common import capture
 
@@ -148,7 +150,10 @@ def add_logging(app, device, server_header, port):
             request.state.basic_ok = ok
         else:
             request.state.basic_ok = False
-        if oversize:
+        if STATE.booting(device):
+            response = HTMLResponse("<html><body><h3>Device is starting, please wait...</h3></body></html>",
+                                    status_code=503, headers={"Retry-After": "30"})
+        elif oversize:
             response = Response("Request Entity Too Large", status_code=413, headers={"Connection": "close"})
         else:
             try:
@@ -501,6 +506,8 @@ def ensure_cert():
 
 async def main():
     install_shutdown_handler()
+    wait_for_firewall()                 # fail closed: no isolation, no honeypot
+    integrity.guard()                   # exits if the code is not the clean image
     STATE.init_defaults()
     start_heartbeat("http", port=CCTV_PORT, device="cctv,smartlock,sensor", protocol="HTTP")
     common = dict(host=BIND, log_level="warning", server_header=False, date_header=True,

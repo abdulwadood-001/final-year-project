@@ -166,6 +166,28 @@ class DeviceState:
                        CHANGES_LEN)
         return fields
 
+    # ── reboot / boot sequence (FR-DS-02) ─────────────────────────────────
+    BOOT_SECONDS = 45
+
+    def reboot(self, device, actor):
+        """The attacker typed `reboot`: the device is gone for BOOT_SECONDS on every protocol,
+        then comes back with a fresh uptime and its boot messages."""
+        until = time.time() + self.BOOT_SECONDS
+        self.set(device, actor=actor, status="rebooting", boot_until=f"{until:.0f}", booted_at=f"{until:.0f}")
+        return until
+
+    def booting(self, device):
+        try:
+            return float(self.field(device, "boot_until", "0") or 0) > time.time()
+        except ValueError:
+            return False
+
+    def booted_at(self, device):
+        try:
+            return float(self.field(device, "booted_at", "0") or 0)
+        except ValueError:
+            return 0.0
+
     # ── device-level actions (used by every protocol) ─────────────────────
     def lock_action(self, action, actor):
         action = (action or "").strip().lower()
@@ -248,16 +270,41 @@ STATE = DeviceState()
 
 # ── service heartbeats (Device Status Monitor on the dashboard) ─────────────
 
+def _cgroup():
+    """(cpu_usec, mem_bytes, mem_limit) of this container from cgroup v2, or Nones."""
+    def read(p):
+        try:
+            with open(p) as f:
+                return f.read().strip()
+        except OSError:
+            return None
+    cpu = read("/sys/fs/cgroup/cpu.stat")
+    usec = int(cpu.split()[1]) if cpu and cpu.startswith("usage_usec") else None
+    mem = read("/sys/fs/cgroup/memory.current")
+    lim = read("/sys/fs/cgroup/memory.max")
+    return usec, int(mem) if mem and mem.isdigit() else None, int(lim) if lim and lim.isdigit() else None
+
+
 def start_heartbeat(service, interval=10, **info):
     def _beat():
         started = time.time()
+        prev = (None, None)
         while True:
+            usec, mem, lim = _cgroup()
+            now = time.time()
+            cpu = None
+            if usec is not None and prev[0] is not None and now > prev[1]:
+                cpu = round(100.0 * (usec - prev[0]) / 1e6 / (now - prev[1]), 1)   # % of one core
+            prev = (usec, now)
             r = redis_client()
             if r:
                 try:
                     r.setex(f"hb:{service}", interval * 3, json.dumps(
-                        {"service": service, "ts": _now(),
-                         "uptime": int(time.time() - started), **info}))
+                        {"service": service, "ts": _now(), "uptime": int(time.time() - started),
+                         "cpu_percent": cpu, "mem_mb": round(mem / 1048576, 1) if mem else None,
+                         "mem_limit_mb": round(lim / 1048576) if lim else None,
+                         "booting": STATE.booting(info.get("device", "").split(",")[0]) if info.get("device") else False,
+                         **info}))
                 except Exception:
                     pass
             time.sleep(interval)

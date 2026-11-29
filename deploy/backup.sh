@@ -36,6 +36,10 @@ DBARGS="-h ${PGHOST:-db} -U ${POSTGRES_USER:-honeybot} -d ${POSTGRES_DB:-honeybo
 
 log() { echo "[backup] $(date -u +%FT%TZ) $*"; }
 
+# BusyBox tar refuses to write an archive without members ("empty archive"), so an empty
+# archive is made from an empty folder
+EMPTY="$(mktemp -d)"
+
 latest() { ls -1 "$DIR"/honeybot-*.sha256 2>/dev/null | sed 's/.*honeybot-\(.*\)\.sha256/\1/' | sort | tail -1; }
 
 # remove everything a failed run left behind, so it can never look like a backup
@@ -61,14 +65,18 @@ take() {
     if [ -d "$SAMPLES" ]; then
         tar -czf - -C "$SAMPLES" . > "$DIR/$tar.part" || { fail "$stamp" "sample archive failed"; return 1; }
     else
-        tar -czf - -T /dev/null > "$DIR/$tar.part" || { fail "$stamp" "sample archive failed"; return 1; }
+        tar -czf - -C "$EMPTY" . > "$DIR/$tar.part" || { fail "$stamp" "sample archive failed"; return 1; }
     fi
     mv "$DIR/$tar.part" "$DIR/$tar" || { fail "$stamp" "cannot store the sample archive"; return 1; }
     if [ -d "$PCAP" ]; then
         # the newest capture file is still being written, so it is left for the next run
         rc=0
         ( cd "$PCAP" && ls -1t ./*.pcap 2>/dev/null | tail -n +2 > "/tmp/pcap-$stamp.lst" ) || true
-        tar -czf - -C "$PCAP" -T "/tmp/pcap-$stamp.lst" > "$DIR/$pc.part" || rc=1
+        if [ -s "/tmp/pcap-$stamp.lst" ]; then
+            tar -czf - -C "$PCAP" -T "/tmp/pcap-$stamp.lst" > "$DIR/$pc.part" || rc=1
+        else                                     # only the file being written exists yet
+            tar -czf - -C "$EMPTY" . > "$DIR/$pc.part" || rc=1
+        fi
         rm -f "/tmp/pcap-$stamp.lst"
         [ "$rc" -eq 0 ] || { fail "$stamp" "PCAP archive failed"; return 1; }
         mv "$DIR/$pc.part" "$DIR/$pc" || { fail "$stamp" "cannot store the PCAP archive"; return 1; }

@@ -14,7 +14,8 @@ dedupe_window_minutes: 10
 
 # Per attack-type overrides (enabled / min_severity)
 types:
-  BRUTE_FORCE:              { enabled: true,  min_severity: HIGH }      # >= 20 fails / 10 min
+  BRUTE_FORCE:              { enabled: true,  min_severity: HIGH,       # >= 20 fails / 10 min
+                              protocols: { SSH: { min_severity: CRITICAL } } }   # >= 50 fails on the lock's SSH
   CREDENTIAL_COMPROMISE:    { enabled: true,  min_severity: HIGH }
   CREDENTIAL_STUFFING:      { enabled: true,  min_severity: HIGH }
   RECONNAISSANCE:           { enabled: false }                          # too noisy on the internet
@@ -33,6 +34,14 @@ types:
   DENIAL_OF_VIEW:           { enabled: true,  min_severity: HIGH }
   ML_ANOMALY:               { enabled: true,  min_severity: HIGH }      # Module 8: Isolation Forest novelty >= 0.9
 
+# Per protocol / per device overrides (FR-AL-03). They apply to every attack type and
+# can also be set inside one type, e.g. BRUTE_FORCE: { protocols: { SSH: { min_severity: CRITICAL } } }
+protocols:
+  Telnet: { min_severity: HIGH }
+devices:
+  smartlock: { min_severity: HIGH }
+
 channels:
+  slack:    { enabled: true }   # needs SLACK_WEBHOOK_URL in .env
   telegram: { enabled: true }   # needs TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID in .env
   email:    { enabled: true }   # needs SMTP_HOST, SMTP_USER, SMTP_PASSWORD, ALERT_EMAIL_TO in .env

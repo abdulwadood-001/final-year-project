@@ -28,6 +28,9 @@ HONEYNET="${HONEYNET_SUBNET:-172.31.76.0/24}"
 INTERNAL="${HONEYBOT_INTERNAL_SUBNETS:-${HONEYNET_SUBNET:-172.31.76.0/24} ${BACKNET_SUBNET:-172.31.77.0/24}}"
 CHAIN="DOCKER-USER"
 HOSTCHAIN="HONEYBOT-INPUT"
+STATE_FILE="${FIREWALL_STATE:-}"        # heartbeat read by the honeypots (common/guard.py)
+
+beat() { [ -n "$STATE_FILE" ] && date -u +%FT%TZ > "$STATE_FILE.tmp" && mv "$STATE_FILE.tmp" "$STATE_FILE"; return 0; }
 TAG="honeybot-isolation"
 
 log() { echo "[firewall] $*"; }
@@ -130,11 +133,11 @@ case "${1:-apply}" in
     loop)        # container entrypoint
         if [ "${HONEYBOT_FIREWALL:-on}" = "off" ]; then
             log "WARNING: HONEYBOT_FIREWALL=off – outbound isolation disabled by configuration"
-            exec sleep infinity
+            while true; do beat; sleep 20; done      # the operator chose this explicitly
         fi
-        need_ipt; apply_rules
+        need_ipt; apply_rules; rules_ok && beat
         # rules are deliberately LEFT IN PLACE on shutdown: isolation fails closed
-        while true; do sleep 30; "$0" ensure; done ;;
+        while true; do sleep 20; if "$0" ensure && "$0" check; then beat; fi; done ;;
     status)
         need_ipt; "$IPT" -w -L "$CHAIN" -n -v --line-numbers; "$IPT" -w -L "$HOSTCHAIN" -n -v --line-numbers ;;
     flush)

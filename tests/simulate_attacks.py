@@ -369,7 +369,7 @@ def scn_stream(cfg):
             cseq[0] += 1
             return s.recv(2048).decode("utf-8", "replace")
         send("DESCRIBE")
-        setup = send("SETUP", "Transport: RTP/AVP;unicast;client_port=5000-5001\r\n", track="/trackID=0")
+        setup = send("SETUP", "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n", track="/trackID=0")
         sess = ""
         for ln in setup.splitlines():
             if ln.lower().startswith("session:"):
@@ -580,7 +580,7 @@ def v_stream(cfg):
             n[0] += 1
             return s.recv(2048).decode("utf-8", "replace")
         send("DESCRIBE")
-        r = send("SETUP", "Transport: RTP/AVP;unicast;client_port=5000-5001\r\n", "/trackID=0")
+        r = send("SETUP", "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n", "/trackID=0")
         sess = next((l.split(":", 1)[1].split(";")[0].strip() for l in r.splitlines() if l.lower().startswith("session:")), "")
         send("PLAY", f"Session: {sess}\r\n")
         time.sleep(random.uniform(0.2, 3))

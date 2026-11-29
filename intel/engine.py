@@ -2,11 +2,12 @@
 HoneyBot-IoT — Threat Intelligence Engine worker  (replaces attack_detector.py)
 
 Every INTEL_INTERVAL seconds:
-  1. YARA-scan newly captured malware samples              (intel/yara_scan.py)
+  1. YARA- and ClamAV-scan newly captured malware samples  (intel/yara_scan.py, intel/clamav.py)
   2. run all detection rules on the unified event store   (intel/rules.py)
   3. store new detections with MITRE ATT&CK technique IDs (intel/mitre.py)
      and push them on Redis `honeybot:detections` (dashboard WebSocket)
   4. correlate attackers, GeoIP, campaigns, IOCs          (intel/correlate.py)
+     + GreyNoise reputation of HIGH/CRITICAL attackers     (intel/reputation.py)
   5. send alerts for new detections (threshold + dedupe)  (alerts/notifier.py)
   6. once a day: e-mail the daily threat summary report    (intel/report.py)
   7. Module 8: classify finished sessions, novelty alerts,
@@ -24,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.db import fetchdicts, execute
 from common.state import start_heartbeat, redis_client
 from common.schema import ensure_schema
-from intel import rules, correlate, mitre, yara_scan
+from intel import rules, correlate, mitre, yara_scan, clamav, reputation
 from alerts import notifier
 
 INTERVAL = int(os.environ.get("INTEL_INTERVAL", 30))
@@ -114,7 +115,15 @@ def run_once():
         scanned = yara_scan.scan_pending()
     except Exception as e:
         log.error("YARA scan failed: %s", e)
+    try:
+        clamav.scan_pending()
+    except Exception as e:
+        log.error("ClamAV scan failed: %s", e)
     dets = rules.run_rules()
+    try:
+        dets += clamav.detections()
+    except Exception as e:
+        log.warning("ClamAV detections skipped: %s", e)
     ml = {}
     if ML_ENABLED:
         from ml import scoring
@@ -129,6 +138,10 @@ def run_once():
         correlate.run()
     except Exception as e:
         log.error("correlation failed: %s", e)
+    try:
+        reputation.update()
+    except Exception as e:
+        log.warning("reputation lookup failed: %s", e)
     sent = 0
     if new:
         try:

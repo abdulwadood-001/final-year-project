@@ -37,6 +37,7 @@ import {
 } from "@/lib/api";
 import { useLive } from "@/lib/live";
 import { pageHead } from "@/lib/head";
+import { CountryTable, KpiPanel, StaleBanner } from "@/components/dashboard/extra-views";
 import { useQueryClient } from "@tanstack/react-query";
 
 export const Route = createFileRoute("/")({
@@ -100,6 +101,7 @@ function Overview() {
 
   return (
     <div className="bg-grid min-h-screen p-4 md:p-6">
+      <StaleBanner isError={stats.isError} updatedAt={stats.dataUpdatedAt} />
       <PageHeader
         title="Threat Overview"
         subtitle="Honeynet activity across all 3 emulated devices and 5 protocols"
@@ -260,6 +262,13 @@ function Overview() {
             </ResponsiveContainer>
           </div>
         </Panel>
+      </div>
+
+      <div className="mt-4 grid gap-4 xl:grid-cols-3">
+        <div className="xl:col-span-2">
+          <KpiPanel />
+        </div>
+        <CountryTable />
       </div>
 
       <div className="mt-4 grid gap-4 xl:grid-cols-3">

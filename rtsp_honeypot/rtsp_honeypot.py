@@ -7,9 +7,8 @@ RFC 2326 signalling implemented with asyncio:
 Authentication: Basic AND Digest (MD5).  Basic gives us the cleartext password;
 for Digest we test the response against the device's weak-credential list and
 store the digest fields so they can be cracked offline.
-DESCRIBE returns a valid H.264 SDP, so tools like ffprobe / VLC / Cameradar
-accept the camera as real.  (Scope simplification agreed: signalling + auth
-capture; no real RTP video payload is streamed.)
+DESCRIBE returns the SDP of a real H.264 clip, and PLAY streams it as RTP over the
+RTSP connection (video.py), so VLC / ffmpeg show a live camera picture.
 """
 
 import os
@@ -20,14 +19,21 @@ import asyncio
 import hashlib
 import logging
 import secrets
+import struct
 import re
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from common.db import Session, install_shutdown_handler
 from common.state import STATE, start_heartbeat
+from common.guard import wait_for_firewall
+from common import integrity
 from common.creds import is_weak, profile
 from common.limits import ConnLimiter
+try:
+    from rtsp_honeypot import video
+except ImportError:            # started as a script from its own folder
+    import video
 
 PORT = int(os.environ.get("RTSP_PORT", 8554))
 BIND = os.environ.get("HONEYPOT_BIND", "0.0.0.0")      # set 127.0.0.1 for local testing
@@ -43,6 +49,20 @@ PUBLIC = "OPTIONS, DESCRIBE, SETUP, TEARDOWN, PLAY, PAUSE, GET_PARAMETER, SET_PA
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | rtsp | %(message)s")
 log = logging.getLogger("rtsp")
+
+def sdp(sess):
+    """SDP of the clip that is really streamed (video only); the old static SDP if no clip."""
+    c = video.clip()
+    if c is None:
+        return SDP_TEMPLATE.format(sess=sess)
+    return ("v=0\r\n"
+            f"o=- {sess} 1 IN IP4 0.0.0.0\r\n"
+            "s=Media Server\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\na=control:*\r\n"
+            "a=packetization-supported:DH\r\na=range:npt=now-\r\n"
+            "m=video 0 RTP/AVP 96\r\na=control:trackID=0\r\n"
+            f"a=framerate:{video.FPS}.000000\r\na=rtpmap:96 H264/90000\r\n"
+            f"a=fmtp:96 {c.fmtp()}\r\na=recvonly\r\n")
+
 
 SDP_TEMPLATE = (
     "v=0\r\n"
@@ -104,9 +124,19 @@ class RTSPConn:
         self.rtsp_session = None
         self.playing = False
         self.requests = 0
+        self.channel = None            # interleaved RTP channel chosen in SETUP
+        self.stop = asyncio.Event()
+        self.streamer = None
 
     async def read_request(self):
-        head = await asyncio.wait_for(self.r.readuntil(b"\r\n\r\n"), timeout=60)
+        while True:
+            first = await asyncio.wait_for(self.r.readexactly(1), timeout=60 if not self.streamer else 600)
+            if first != b"$":
+                break
+            # interleaved RTCP from the player ($ channel len payload) – read and ignore
+            hdr = await asyncio.wait_for(self.r.readexactly(3), timeout=30)
+            await asyncio.wait_for(self.r.readexactly(struct.unpack("!H", hdr[1:])[0]), timeout=30)
+        head = first + await asyncio.wait_for(self.r.readuntil(b"\r\n\r\n"), timeout=60)
         if len(head) > 16384:
             raise ValueError("header too large")
         text = head.decode("utf-8", "replace")
@@ -202,6 +232,7 @@ class RTSPConn:
         except Exception as e:
             self.s.event("malformed", payload=f"{type(e).__name__}: {e}"[:300])
         finally:
+            self.stop.set()
             if self.playing:
                 v = max(0, int(STATE.field("cctv", "viewers", "1") or 1) - 1)
                 STATE.set("cctv", actor="system", viewers=v)
@@ -233,20 +264,24 @@ class RTSPConn:
         if method == "DESCRIBE":
             if unknown:
                 return self.reply(404, "Stream Not Found", cseq)
-            sdp = SDP_TEMPLATE.format(sess=random.randint(10**9, 10**10))
             return self.reply(200, "OK", cseq, {"Content-Base": url.rstrip("/") + "/",
                                                 "Content-Type": "application/sdp",
-                                                "x-Accept-Dynamic-Rate": "1"}, sdp)
+                                                "x-Accept-Dynamic-Rate": "1"}, sdp(random.randint(10**9, 10**10)))
         if method == "SETUP":
             if self.bad_session(headers, required=False):
                 return self.reply(454, "Session Not Found", cseq)
-            self.rtsp_session = self.rtsp_session or f"{random.randint(10**8, 10**9)}"
             transport = headers.get("transport", "RTP/AVP;unicast;client_port=5000-5001")
-            if "interleaved" in transport:
-                tr = transport
-            else:
-                tr = transport + f";server_port={random.randrange(30000, 40000, 2)}-" \
-                                 f"{random.randrange(40001, 50000, 2)};ssrc={secrets.token_hex(4).upper()}"
+            m = re.search(r"interleaved=(\d+)", transport)
+            if not m:
+                # UDP would need a NEW outbound connection to the attacker, which the isolation
+                # firewall blocks – answer like a camera behind NAT; players retry over TCP
+                self.s.event("rtsp_udp_setup", payload=transport[:200])
+                return self.reply(461, "Unsupported Transport", cseq)
+            if path.split("/trackID=")[-1] not in ("0", path) and "trackID" in path:
+                return self.reply(404, "Stream Not Found", cseq)      # only the video track exists
+            self.channel = min(int(m.group(1)), 254)
+            self.rtsp_session = self.rtsp_session or f"{random.randint(10**8, 10**9)}"
+            tr = f"RTP/AVP/TCP;unicast;interleaved={self.channel}-{self.channel + 1};ssrc={secrets.token_hex(4).upper()}"
             return self.reply(200, "OK", cseq, {"Session": f"{self.rtsp_session};timeout=60",
                                                 "Transport": tr})
         if method in ("PLAY", "PAUSE", "TEARDOWN"):
@@ -260,9 +295,19 @@ class RTSPConn:
                 v = int(STATE.field("cctv", "viewers", "0") or 0) + 1
                 STATE.set("cctv", actor=f"rtsp:{self.ip}", viewers=v)
                 self.s.event("stream_access", payload=url, path=path)
-            return self.reply(200, "OK", cseq, {"Session": self.rtsp_session or "0",
-                                                "Range": "npt=0.000-",
-                                                "RTP-Info": f"url={url}/trackID=0;seq=1;rtptime=0"})
+            self.reply(200, "OK", cseq, {"Session": self.rtsp_session or "0", "Range": "npt=0.000-",
+                                         "RTP-Info": f"url={url.rstrip('/')}/trackID=0;seq=0;rtptime=0"})
+            await self.w.drain()
+            if self.channel is not None and (self.streamer is None or self.streamer.done()):
+                self.stop.clear()
+
+                def done(nbytes, secs):
+                    self.s.event("stream_sent", payload=f"{nbytes} bytes in {secs:.0f} s", bytes=nbytes,
+                                 seconds=round(secs, 1))
+                self.streamer = asyncio.create_task(video.stream(self.w, self.channel, self.stop, done))
+            return None
+        if method in ("PAUSE", "TEARDOWN"):
+            self.stop.set()
         if method in ("PAUSE", "GET_PARAMETER", "SET_PARAMETER", "TEARDOWN"):
             return self.reply(200, "OK", cseq, {"Session": self.rtsp_session or "0"})
 
@@ -285,6 +330,8 @@ async def handle(reader, writer):
 
 async def main():
     install_shutdown_handler()
+    wait_for_firewall()                 # fail closed: no isolation, no honeypot
+    integrity.guard()                   # exits if the code is not the clean image
     STATE.init_defaults()
     start_heartbeat("rtsp", port=PORT, device=DEVICE, protocol="RTSP")
     server = await asyncio.start_server(handle, BIND, PORT, limit=32768)

@@ -164,6 +164,10 @@ export type MapPoint = {
 export type Service = {
   up: boolean;
   uptime?: number;
+  cpu_percent?: number | null;
+  mem_mb?: number | null;
+  mem_limit_mb?: number | null;
+  booting?: boolean;
   port?: number;
   protocol?: string;
   ts?: string;
@@ -231,6 +235,7 @@ export type Sample = {
   mime_type: string | null;
   arch: string | null;
   yara_result: string | null;
+  av_result?: string | null;
   yara_rules: string | null;
   first_seen: string;
   last_seen: string;
@@ -277,6 +282,14 @@ export type AttackerDetail = {
     protocol: string | null;
   })[];
   credentials: CredRow[];
+  reputation?: {
+    noise: boolean | null;
+    riot: boolean | null;
+    classification: string | null;
+    name: string | null;
+    link: string | null;
+    fetched_at: string;
+  } | null;
 };
 
 export type Campaign = {

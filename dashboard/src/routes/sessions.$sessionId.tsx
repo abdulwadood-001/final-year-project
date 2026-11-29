@@ -46,6 +46,12 @@ function SessionDetail() {
       >
         <ArrowLeft className="size-3.5" /> All sessions
       </Link>
+      <a
+        href={`/api/sessions/${encodeURIComponent(sessionId)}/pcap`}
+        className="ml-4 inline-flex items-center gap-1.5 text-xs text-primary hover:underline"
+      >
+        Download packets (.pcap)
+      </a>
       <QueryState q={q} isEmpty={() => false}>
         {(d) => {
           const s = d.session;

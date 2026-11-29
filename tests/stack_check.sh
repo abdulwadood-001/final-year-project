@@ -49,14 +49,36 @@ t "honeypot role cannot read events"   not roledb "SELECT * FROM events"
 t "honeypot role cannot delete events" not roledb "DELETE FROM events"
 t "honeypot role cannot run programs"  not roledb "COPY (SELECT 1) TO PROGRAM 'id'"
 
-echo "== dashboard gateway"
-PORT=$(grep -E '^DASHBOARD_PORT=' .env | cut -d= -f2); PORT=${PORT:-80}
-code() { curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$@"; }
-t "dashboard needs a login" test "$(code "http://127.0.0.1:$PORT/")" = 401
-t "API needs a login"       test "$(code "http://127.0.0.1:$PORT/api/stats")" = 401
-t "API port is not published" not sh -c 'curl -s --max-time 4 http://127.0.0.1:5000/api/health'
+echo "== dashboard: HTTPS + session login"
+TLS=$(grep -E '^DASHBOARD_TLS_PORT=' .env | cut -d= -f2); TLS=${TLS:-443}
+B="https://127.0.0.1:$TLS"
+# curl on Windows cannot read Git-Bash paths like /tmp/x – give it native paths
+native() { cygpath -w "$1" 2>/dev/null || echo "$1"; }
+JAR=$(native "$(mktemp)"); CFG=$(native "$(mktemp)")
+U=$(grep -E '^DASHBOARD_USER=' .env | cut -d= -f2-); P=$(grep -E '^DASHBOARD_PASSWORD=' .env | cut -d= -f2-)
+code() { curl -sk -o /dev/null -w '%{http_code}' --max-time 15 "$@"; }
+t "port 80 redirects to HTTPS"        test "$(code "http://127.0.0.1:${PORT:-80}/")" = 301
+t "page without session -> sign-in"    test "$(code "$B/")" = 302
+t "API without session -> 401"         test "$(code "$B/api/stats")" = 401
+t "TLS 1.1 is refused"                 not curl -sk --tls-max 1.1 -o /dev/null --max-time 10 "$B/healthz"
+t "wrong password -> 401"              test "$(code -X POST --data-urlencode username="$U" --data-urlencode password=wrong "$B/auth/login")" = 401
+printf 'data-urlencode = "username=%s"\ndata-urlencode = "password=%s"\n' "$U" "$P" > "$CFG"
+t "correct password -> session"        test "$(code -K "$CFG" -c "$JAR" "$B/auth/login")" = 303
+rm -f "$CFG"
+t "API with session -> 200"            test "$(code -b "$JAR" "$B/api/stats")" = 200
+t "AI summary with session -> 200"     test "$(code -b "$JAR" "$B/api/ai/summary")" = 200
+t "cross-site POST refused (CSRF)"     test "$(code -b "$JAR" -X POST -H 'Origin: https://evil.example' "$B/api/detect")" = 403
+t "OpenAPI reference behind login"     test "$(code -b "$JAR" "$B/api/openapi.json")" = 200
+t "API port is not published"          not sh -c 'curl -s --max-time 4 http://127.0.0.1:5000/api/health'
 H=$(dc exec -T api python -c "import urllib.request as u;print(u.urlopen('http://127.0.0.1:5000/api/health').read().decode())")
 case "$H" in *'"db":true'*'"redis":true'*) ok "API health $H";; *) bad "API health $H";; esac
+
+echo "== hardening"
+t "seccomp blocks unshare in a honeypot" not dc exec -T ssh_honeypot python -c "import ctypes,os,sys; sys.exit(0 if ctypes.CDLL(None,use_errno=True).unshare(0x20000)==0 else 1)"
+t "seccomp blocks ptrace in a honeypot"  not dc exec -T ssh_honeypot python -c "import ctypes,sys; sys.exit(0 if ctypes.CDLL(None,use_errno=True).ptrace(0,0,0,0)==0 else 1)"
+t "honeypot code matches its manifest"   dc exec -T ssh_honeypot python -m common.integrity --check
+t "integrity script: all clean"          env CHECK_ONLY=1 bash deploy/integrity.sh
+t "firewall heartbeat is fresh"          dc exec -T ssh_honeypot python -c "import common.guard as g,sys; sys.exit(0 if g.firewall_ok() else 1)"
 
 echo "== backup"
 t "backup once"   dc run --rm -T backup once
@@ -65,7 +87,7 @@ t "backup with a wrong database host fails" not dc run --rm -T -e PGHOST=nosuchh
 
 if [ "${SIM:-0}" = 1 ]; then
     echo "== attack simulator inside the honeynet"
-    dc --profile sim run --rm attacker --confirm-own-honeypot --host ssh_honeypot --http-host http_honeypot \
+    dc --profile sim run --rm -v "$PWD/tests:/app/tests:ro" attacker --confirm-own-honeypot --host ssh_honeypot --http-host http_honeypot \
         --mqtt-host mqtt_honeypot --telnet-host telnet_honeypot --rtsp-host rtsp_honeypot --seed "${SEED:-11}" \
         > /tmp/hb_sim.log 2>&1 || bad "simulator failed (see /tmp/hb_sim.log)"
     # an ELF-like sample over SSH shell, so that YARA has something to identify
@@ -77,6 +99,11 @@ p='\\\\x7fELF\\\\x01\\\\x01\\\\x01'+'\\\\x00'*9+'\\\\x02\\\\x00\\\\x28\\\\x00/de
 for cmd in (\"echo -ne '%s' > /tmp/m\"%p,'chmod +x /tmp/m','/tmp/m'):
     c.exec_command(cmd)[1].read()
 c.close()" >/dev/null 2>&1 || bad "sample upload failed"
+    # the EICAR anti-virus test file (harmless by design) as a "firmware upload"
+    dc exec -T http_honeypot python -c "
+import urllib.request as u
+e=b'X5O!P%@AP[4\\PZX54(P^)7CC)7}\$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!\$H+H*'
+u.urlopen(u.Request('http://127.0.0.1:8080/upgrade',data=e,method='POST'),timeout=10).read()" >/dev/null 2>&1 || bad "EICAR upload failed"
     sleep 75                                   # two intel passes (YARA verdict, then the detection)
     for p in SSH Telnet HTTP MQTT RTSP; do
         n=$(sql "SELECT count(*) FROM events WHERE protocol='$p'" | tr -d '\r'); t "$p events stored ($n)" test "${n:-0}" -gt 0
@@ -86,6 +113,13 @@ c.close()" >/dev/null 2>&1 || bad "sample upload failed"
     t "MALWARE_FAMILY raised" test "$(sql "SELECT count(*) FROM detections WHERE attack_type='MALWARE_FAMILY'" | tr -d '\r')" -gt 0
     t "three separate SSH execs shared one filesystem" test "$(sql "SELECT count(*) FROM events WHERE event_type='exec_attempt' AND payload='/tmp/m'" | tr -d '\r')" -gt 0
     t "MQTT unlock is stored under the lock" test "$(sql "SELECT count(*) FROM events WHERE protocol='MQTT' AND event_type='state_change' AND device='smartlock'" | tr -d '\r')" -gt 0
+    t "ClamAV identified the EICAR test file" test "$(sql "SELECT count(*) FROM file_captures WHERE av_result LIKE 'FOUND %Eicar%'" | tr -d '\r')" -gt 0
+    t "ML results stored" test "$(sql "SELECT count(*) FROM ml_results" | tr -d '\r')" -gt 0
+    t "risk scores stored for 3 devices" test "$(sql "SELECT count(DISTINCT device) FROM risk_scores" | tr -d '\r')" = 3
+    t "incident narratives stored" test "$(sql "SELECT count(*) FROM ml_narratives" | tr -d '\r')" -gt 0
+    SID=$(sql "SELECT session_id FROM sessions WHERE protocol='SSH' AND login_success ORDER BY started_at DESC LIMIT 1" | tr -d '\r')
+    PC=$(mktemp)
+    t "session PCAP download" sh -c "curl -sk -b '$JAR' --max-time 30 -o '$(native "$PC")' '$B/api/sessions/$SID/pcap' && [ \$(wc -c < '$PC') -gt 100 ]"
     sql "SELECT string_agg(DISTINCT attack_type, ' ' ORDER BY attack_type) FROM detections"
     if [ -f ml/data/ground_truth.jsonl ]; then ok "ground truth written ($(wc -l < ml/data/ground_truth.jsonl) runs)"; else bad "no ground truth"; fi
 fi

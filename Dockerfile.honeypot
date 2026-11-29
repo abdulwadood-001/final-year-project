@@ -14,4 +14,6 @@ COPY http_honeypot/ ./http_honeypot/
 COPY mqtt_honeypot/ ./mqtt_honeypot/
 COPY rtsp_honeypot/ ./rtsp_honeypot/
 COPY device_state/ ./device_state/
+# hash manifest of the code, checked at start-up and hourly (common/integrity.py)
+RUN python -m common.integrity --write
 USER honey

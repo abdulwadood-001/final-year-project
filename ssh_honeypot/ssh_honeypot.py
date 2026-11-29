@@ -23,6 +23,8 @@ import paramiko
 from common.db import Session, install_shutdown_handler
 from common.fakeshell import FakeShell
 from common.state import STATE, start_heartbeat
+from common.guard import wait_for_firewall
+from common import integrity
 from common.creds import is_weak
 from common import capture
 from common.limits import ConnLimiter
@@ -271,6 +273,9 @@ def handle(sock, addr):
         if not allowed:
             session.event("rate_limited")
             return
+        if STATE.booting(DEVICE):                     # rebooted by an attacker: not there yet
+            session.event("connect_while_booting")
+            return
         transport = paramiko.Transport(sock)
         transport.local_version = SERVER_VERSION
         transport.add_server_key(HOST_KEY)
@@ -326,6 +331,8 @@ def main():
     global HOST_KEY
     HOST_KEY = get_host_key()
     install_shutdown_handler()
+    wait_for_firewall()                 # fail closed: no isolation, no honeypot
+    integrity.guard()                   # exits if the code is not the clean image
     STATE.init_defaults()
     start_heartbeat("ssh", port=PORT, device=DEVICE, protocol="SSH")
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

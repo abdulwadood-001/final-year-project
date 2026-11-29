@@ -23,6 +23,8 @@ networks:
   honeynet:
     name: honeybot100_honeynet
     driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: hb-honeynet     # fixed name, so the pcap service can capture it
     ipam:
       config:
         - subnet: ${HONEYNET_SUBNET:-172.31.76.0/24}
@@ -48,6 +50,9 @@ volumes:
   prometheus_data:
   grafana_data:
   ollama_models:
+  pcap:          # hourly packet captures of the honeynet
+  clamav_db:     # ClamAV signatures
+  fw_state:      # firewall heartbeat: honeypots refuse to run without a fresh one
 
 x-honeypot: &honeypot
   build: { context: ., dockerfile: Dockerfile.honeypot }
@@ -61,6 +66,7 @@ x-honeypot: &honeypot
     DB_POOL_MAX: "4"
     CAPTURE_DIR: /app/captures
     SPOOL_DIR: /app/data/spool
+    FIREWALL_STATE: /fwstate/ok
     CAPTURE_MAX_BYTES: ${CAPTURE_MAX_BYTES:-10485760}
     CAPTURE_MAX_TOTAL_BYTES: ${CAPTURE_MAX_TOTAL_BYTES:-2147483648}
   networks: [honeynet, backnet]
@@ -68,11 +74,12 @@ x-honeypot: &honeypot
     db-init: { condition: service_completed_successfully }
     redis: { condition: service_started }
     firewall: { condition: service_healthy }
-  security_opt: ["no-new-privileges:true"]
+  # Docker's default seccomp profile minus 42 system calls a honeypot never needs (NFR-S-02)
+  security_opt: ["no-new-privileges:true", "seccomp=./deploy/seccomp/honeypot.json"]
   cap_drop: ["ALL"]
   read_only: true
   tmpfs: ["/tmp"]
-  volumes: ["honey_data:/app/data", "captures:/app/captures"]
+  volumes: ["honey_data:/app/data", "captures:/app/captures", "fw_state:/fwstate:ro"]
   deploy:
     resources:
       limits: { cpus: "0.75", memory: 256M }
@@ -163,12 +170,48 @@ services:
       HONEYNET_SUBNET: ${HONEYNET_SUBNET:-172.31.76.0/24}
       BACKNET_SUBNET: ${BACKNET_SUBNET:-172.31.77.0/24}
       HONEYBOT_FIREWALL: ${HONEYBOT_FIREWALL:-on}
+      FIREWALL_STATE: /fwstate/ok
+    volumes: ["fw_state:/fwstate"]
     healthcheck:
       test: ["CMD", "/usr/local/bin/firewall.sh", "check"]
       interval: 10s
       timeout: 5s
       retries: 6
       start_period: 5s
+
+  # ── packet capture of all attacker traffic (FR-AD-08) ─────────────────────
+  pcap:
+    build: { context: ., dockerfile: Dockerfile.pcap }
+    image: honeybot/pcap:1.0
+    container_name: honeybot100_pcap
+    restart: unless-stopped
+    network_mode: host                 # sees the hb-honeynet bridge
+    cap_drop: ["ALL"]
+    cap_add: ["NET_RAW", "NET_ADMIN", "SETUID", "SETGID", "CHOWN"]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PCAP_KEEP_HOURS: ${PCAP_KEEP_HOURS:-168}
+    volumes: ["pcap:/pcap"]
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 128M }
+
+  # ── antivirus scan of captured samples (FR-AD-07) ─────────────────────────
+  clamav:
+    image: clamav/clamav:1.4
+    container_name: honeybot100_clamav
+    restart: unless-stopped
+    networks: [backnet, egress]        # egress: freshclam signature updates
+    volumes: ["clamav_db:/var/lib/clamav"]
+    deploy:
+      resources:
+        limits: { memory: 2G }
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 60s
+      timeout: 10s
+      retries: 10
+      start_period: 300s
 
   # ── device state manager (shared emulated-device state) ───────────────────
   device_state:
@@ -215,7 +258,7 @@ services:
     environment:
       <<: *backend-env
     volumes: ["./geoip:/app/geoip:ro", "captures:/app/captures:ro", "./ml/models:/app/ml/models:ro",
-              "nginx_auth:/etc/honeybot-auth:ro"]
+              "nginx_auth:/etc/honeybot-auth:ro", "pcap:/pcap:ro"]
     depends_on:
       db-init: { condition: service_completed_successfully }
       redis: { condition: service_started }
@@ -282,6 +325,7 @@ services:
       <<: *backend-env
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
@@ -290,6 +334,8 @@ services:
       ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
       REPORT_HOUR_UTC: ${REPORT_HOUR_UTC:-6}
       ML_API_URL: http://ml_api:5100
+      CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+      GREYNOISE_API_KEY: ${GREYNOISE_API_KEY:-}
       OLLAMA_URL: ${OLLAMA_URL:-}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.1:8b}
     command: ["python", "intel/engine.py"]
@@ -341,6 +387,7 @@ services:
     volumes:
       - ./backups:/backups
       - captures:/app/captures:ro
+      - pcap:/pcap:ro
       - ./deploy/backup.sh:/deploy/backup.sh:ro
     networks: [backnet]
     depends_on:

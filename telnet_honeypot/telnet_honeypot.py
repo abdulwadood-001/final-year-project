@@ -9,6 +9,7 @@ HoneyBot-IoT — Telnet honeypot  (device: Industrial Sensor, port 2323)
 
 import os
 import sys
+import time
 import random
 import asyncio
 import logging
@@ -18,6 +19,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from common.db import Session, install_shutdown_handler
 from common.fakeshell import FakeShell
 from common.state import STATE, start_heartbeat
+from common.guard import wait_for_firewall
+from common import integrity
 from common.creds import is_weak
 from common.limits import ConnLimiter
 
@@ -144,7 +147,14 @@ async def serve(reader, writer, ip, sport):
     io = TelnetIO(reader, writer)
     shell = None
     try:
+        if STATE.booting(DEVICE):                     # rebooted by an attacker: not there yet
+            session.event("connect_while_booting")
+            return
         await io.negotiate()
+        booted = STATE.booted_at(DEVICE)
+        if booted and time.time() - booted < 120:     # first minutes after a reboot: boot log on the console
+            from common.fakeshell import BOOT_LOG, PROFILES
+            await io.send("".join(f"[{t:12.6f}] {m}\r\n" for t, m in BOOT_LOG(PROFILES[DEVICE])))
         await io.send(BANNER)
         user = None
         for attempt in range(3):
@@ -194,6 +204,8 @@ async def serve(reader, writer, ip, sport):
 
 async def main():
     install_shutdown_handler()
+    wait_for_firewall()                 # fail closed: no isolation, no honeypot
+    integrity.guard()                   # exits if the code is not the clean image
     STATE.init_defaults()
     start_heartbeat("telnet", port=PORT, device=DEVICE, protocol="Telnet")
     server = await asyncio.start_server(handle, BIND, PORT)

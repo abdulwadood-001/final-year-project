@@ -207,6 +207,10 @@ def attacker_detail(ip: str):
                    bool_or(success) AS worked
             FROM events WHERE ip = %s AND event_type='auth'
             GROUP BY username, password ORDER BY count DESC LIMIT 30""", (ip,)),
+        "reputation": (_iso(fetchdicts("SELECT * FROM ip_reputation WHERE ip = %s", (ip,))) or [None])[0],
+        "ml": _iso(fetchdicts("""SELECT label, COUNT(*) AS sessions, round(avg(confidence)::numeric, 3) AS confidence,
+                                        max(anomaly) AS max_anomaly
+                                 FROM ml_results WHERE ip = %s GROUP BY label ORDER BY 2 DESC""", (ip,))),
     }
 
 
@@ -293,6 +297,27 @@ def session_detail(session_id: str):
                           ORDER BY ts DESC LIMIT 1""", (session_id,))
     return {"session": _iso(s)[0], "events": _iso(events), "detections": _iso(dets), "samples": _iso(samples),
             "ml": ml[0] if ml else None, "narrative": _iso(story)[0] if story else None}
+
+
+@app.get("/api/sessions/{session_id}/pcap")
+def session_pcap(session_id: str):
+    """FR-AD-08: the packets of one session as a .pcap file (cut from the rotating capture)."""
+    from intel.pcap import session_pcap as cut
+    s = fetchdicts("SELECT ip, src_port, started_at, ended_at FROM sessions WHERE session_id::text = %s", (session_id,))
+    if not s:
+        raise HTTPException(404, "session not found")
+    data, n = cut(s[0]["ip"], s[0]["src_port"], s[0]["started_at"], s[0]["ended_at"])
+    if not n:
+        raise HTTPException(404, "no packets for this session in the capture files (capture off or rotated away)")
+    return Response(data, media_type="application/vnd.tcpdump.pcap",
+                    headers={"Content-Disposition": f"attachment; filename=session-{session_id[:8]}.pcap",
+                             "X-Packets": str(n)})
+
+
+@app.get("/api/pcap/files")
+def pcap_files():
+    from intel.pcap import files
+    return files()
 
 
 @app.get("/api/map")
@@ -438,7 +463,7 @@ def captures(limit: int = Query(100, le=1000)):
     """One row per distinct sample (SHA-256) with where/how often it was seen."""
     return _iso(fetchdicts("""
         SELECT sha256, max(md5) AS md5, max(size) AS size, max(mime_type) AS mime_type, max(arch) AS arch,
-               max(yara_result) AS yara_result, max(array_to_string(yara_matches, ',')) AS yara_rules,
+               max(yara_result) AS yara_result, max(av_result) AS av_result, max(array_to_string(yara_matches, ',')) AS yara_rules,
                min(ts) AS first_seen, max(ts) AS last_seen, COUNT(*) AS times,
                array_agg(DISTINCT ip) AS ips, array_agg(DISTINCT protocol) AS protocols,
                array_agg(DISTINCT source) AS sources, max(filename) AS filename,
@@ -489,6 +514,41 @@ def export_csv(hours: int = Query(24, le=24 * 90)):
     buf.seek(0)
     return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
                              headers={"Content-Disposition": "attachment; filename=honeybot_events.csv"})
+
+
+@app.get("/api/export/events.json")
+def export_json(hours: int = Query(24, le=24 * 90), limit: int = Query(100_000, le=500_000)):
+    """FR-TI-08: raw events as JSON (one array), same columns as the CSV plus the raw details."""
+    rows = fetchdicts(f"""SELECT id, ts, session_id, ip, src_port, device, protocol, event_type, username, password,
+                                 success, command, payload, raw FROM events
+                          WHERE ts > NOW() - INTERVAL '{int(hours)} hours' ORDER BY id LIMIT %s""", (limit,))
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
+    return Response(json.dumps(_iso(rows), default=str), media_type="application/json",
+                    headers={"Content-Disposition": f"attachment; filename=honeybot-events-{stamp}.json"})
+
+
+@app.get("/api/kpi")
+def kpi(hours: int = Query(24 * 7, ge=1, le=24 * 90)):
+    """FR-AD-10 engagement KPIs: average duration and unique commands of sessions with a shell."""
+    rows = fetchdicts("""
+        WITH s AS (
+            SELECT s.session_id, s.protocol, EXTRACT(EPOCH FROM COALESCE(s.ended_at, NOW()) - s.started_at) AS dur,
+                   (SELECT COUNT(DISTINCT e.command) FROM events e
+                     WHERE e.session_id = s.session_id AND e.event_type = 'command') AS cmds
+            FROM sessions s
+            WHERE s.started_at > NOW() - make_interval(hours => %s) AND s.login_success
+              AND s.protocol IN ('SSH', 'Telnet'))
+        SELECT protocol, COUNT(*) AS sessions, round(avg(dur)::numeric, 1) AS avg_duration_s,
+               round(avg(cmds)::numeric, 2) AS avg_unique_commands,
+               round((100.0 * COUNT(*) FILTER (WHERE dur >= 30) / GREATEST(COUNT(*), 1))::numeric, 1) AS pct_over_30s,
+               round((100.0 * COUNT(*) FILTER (WHERE cmds >= 5) / GREATEST(COUNT(*), 1))::numeric, 1) AS pct_5_commands
+        FROM s GROUP BY protocol ORDER BY protocol""", (hours,))
+    total = {"sessions": sum(r["sessions"] for r in rows)}
+    if total["sessions"]:
+        for k in ("avg_duration_s", "avg_unique_commands"):
+            total[k] = round(sum(float(r[k]) * r["sessions"] for r in rows) / total["sessions"], 2)
+    return {"hours": hours, "targets": {"avg_duration_s": 30, "avg_unique_commands": 5},
+            "by_protocol": rows, "total": total}
 
 
 @app.get("/api/export/stix")

@@ -73,6 +73,18 @@ PROFILES = {
 }
 
 
+def BOOT_LOG(p):
+    """Kernel/boot messages shown by dmesg and after a reboot (FR-DS-02)."""
+    return [(0.0, "Booting Linux on physical CPU 0x0"),
+            (0.0, f"Linux version {p['kernel']} (builder@buildhost) (gcc version 8.4.0) {p['kernel_build']}"),
+            (0.0, f"CPU: {p['cpu']}"),
+            (0.412, f"Memory: {p['mem_kb'] // 1024}MB available"),
+            (1.087, "random: crng init done"),
+            (1.903, "eth0: link up, 100Mbps, full-duplex"),
+            (2.311, "VFS: Mounted root (squashfs filesystem) readonly on device 31:2."),
+            (2.874, "init: starting services")]
+
+
 def _ts():
     return datetime.now(timezone.utc).strftime("%a %b %d %H:%M:%S UTC %Y")
 
@@ -175,6 +187,9 @@ class FakeShell:
                 for k in ("temperature", "pressure", "humidity", "alarm"))
 
     def _uptime(self):
+        booted = self.state.booted_at(self.device) if hasattr(self.state, "booted_at") else 0
+        if booted and booted < time.time():
+            return time.time() - booted + 2.7            # rebooted by an attacker: uptime starts again
         return 864000 + (time.time() - self.started) + 3721.4
 
     def _abs(self, path):
@@ -897,7 +912,8 @@ class FakeShell:
                 "tmpfs                    30860        64     30796   0% /tmp")
 
     def c_mount(self, a, i=None): return self._read("/proc/mounts")
-    def c_dmesg(self, a, i=None): return f"[    0.000000] Booting Linux on physical CPU 0x0\n[    0.000000] Linux version {self.p['kernel']}"
+    def c_dmesg(self, a, i=None):
+        return "\n".join(f"[{t:12.6f}] {m}" for t, m in BOOT_LOG(self.p))
     def c_lsmod(self, a, i=None): return "Module                  Size  Used by"
     def c_which(self, a, i=None):
         out = []
@@ -919,9 +935,15 @@ class FakeShell:
         return ""
     def c_passwd(self, a, i=None): return "passwd: password for root changed by root"
     def c_chpasswd(self, a, i=None): return ""
-    def c_reboot(self, a, i=None): return "", True, True
+    def c_reboot(self, a, i=None):
+        """The device really goes away for a while (all protocols), like real hardware."""
+        self.state.reboot(self.device, actor=f"shell:{self.session.ip if self.session else 'local'}")
+        self._log("state_change", payload="reboot", device_field="status", value="rebooting")
+        return ("\nBroadcast message from root (pts/0):\n\nThe system is going down for reboot NOW!\n"
+                "Stopping services... done\nUnmounting filesystems... done\nRestarting system."), True, True
     c_shutdown = c_reboot
     c_poweroff = c_reboot
+    c_halt = c_reboot
     def c_iptables(self, a, i=None): return ""
     def c_service(self, a, i=None): return ""
     def c_vi(self, a, i=None): return ""

@@ -168,10 +168,18 @@ function Devices() {
                     </div>
                     <p className="mt-1 font-mono text-[10px] text-muted-foreground">
                       {s.up
-                        ? `up ${s.uptime != null ? formatUptime(s.uptime) : ""}`
+                        ? s.booting
+                          ? "rebooting…"
+                          : `up ${s.uptime != null ? formatUptime(s.uptime) : ""}`
                         : "no heartbeat"}
                       {s.port ? ` · :${s.port}` : ""}
                     </p>
+                    {s.up && (s.cpu_percent != null || s.mem_mb != null) && (
+                      <p className="font-mono text-[10px] text-muted-foreground">
+                        cpu {s.cpu_percent ?? "—"}% · {s.mem_mb ?? "—"}
+                        {s.mem_limit_mb ? `/${s.mem_limit_mb}` : ""} MB
+                      </p>
+                    )}
                   </div>
                 ))}
               </div>

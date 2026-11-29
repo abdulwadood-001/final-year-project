@@ -56,6 +56,19 @@ function AttackerDetail() {
                   <DemoGeoTag source={a.geo_source} />
                 </span>
                 {a.campaign_id && <Tag>{a.campaign_id}</Tag>}
+                {d.reputation && (
+                  <a
+                    href={d.reputation.link ?? undefined}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    title="GreyNoise reputation"
+                    className="rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+                  >
+                    GreyNoise: {d.reputation.classification ?? "unknown"}
+                    {d.reputation.noise ? " · internet scanner" : ""}
+                    {d.reputation.riot ? " · known benign service" : ""}
+                  </a>
+                )}
                 <div className="flex flex-wrap gap-1">
                   {list(a.protocols).map((p) => (
                     <ProtocolTag key={p} protocol={p} />

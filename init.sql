@@ -193,6 +193,23 @@ CREATE TABLE IF NOT EXISTS intel_state (
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- ── v1.0: ClamAV verdicts (FR-AD-07) and IP reputation (FR-TI-04) ──────────
+ALTER TABLE file_captures ADD COLUMN IF NOT EXISTS av_result     TEXT;      -- OK | FOUND <signature> | UNAVAILABLE
+ALTER TABLE file_captures ADD COLUMN IF NOT EXISTS av_scanned_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_captures_av_pending ON file_captures(id) WHERE av_scanned_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS ip_reputation (
+    ip             TEXT PRIMARY KEY,
+    source         TEXT NOT NULL,          -- greynoise
+    noise          BOOLEAN,                -- seen mass-scanning the internet
+    riot           BOOLEAN,                -- known benign service (search engines, CDNs …)
+    classification TEXT,                   -- malicious | benign | unknown
+    name           TEXT,
+    link           TEXT,
+    last_seen      TEXT,
+    fetched_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- ── v1.0: Module 8 (AI) results ───────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS ml_results (            -- FR-TI-01: classification per session
     session_id    UUID PRIMARY KEY,
