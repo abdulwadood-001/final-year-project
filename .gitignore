@@ -22,3 +22,5 @@ spool/
 .tanstack/
 ml/models/*.npz
 ml/models/classifier.json
+ml/data/label_*.csv
+ml/data/disagreements.csv

@@ -21,6 +21,9 @@ React SOC dashboard behind HTTPS and a session login, in an isolated, hardened D
 | `docs/CHANGES_V10.md` | what changed from v0.7, defect by defect |
 | `docs/ADDING_A_DEVICE.md` | how to add a new device type |
 | `docs/USABILITY_TEST.md` | the usability test protocol (SUS) |
+| `docs/DEPLOY_VPS.md` | deploying on an internet-facing server (`deploy/vps/setup.sh`) |
+| `docs/DEMO_SCRIPT.md` | script for the demo video |
+| `ml/label_tool.py` | hand-labelling real sessions, Cohen's kappa, `hand_labels.csv` |
 
 ---
 
