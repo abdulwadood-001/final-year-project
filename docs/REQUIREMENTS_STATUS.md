@@ -2,10 +2,10 @@
 
 | Status | Count | Meaning |
 |---|---|---|
-| Done | 103 | implemented and tested as the SRS describes |
+| Done | 104 | implemented and tested as the SRS describes |
 | Done – different technology | 9 | the function exists; another library/tool was used (reason given) – list these in the report as agreed changes |
 | Change request | 2 | done in a changed form; needs the supervisor's agreement |
-| Partial | 2 | needs people or an account (participants, GitHub) |
+| Partial | 1 | needs people (usability test participants) |
 | Needs the public deployment | 2 | can only be measured on the approved internet-facing server |
 
 Evidence: `docs/TEST_REPORT.md`, `docs/MODEL_CARD.md`, `docs/CHANGES_V10.md` and the tests in `tests/`.
@@ -108,7 +108,7 @@ Evidence: `docs/TEST_REPORT.md`, `docs/MODEL_CARD.md`, `docs/CHANGES_V10.md` and
 | FR-TL-03 | Done | device banners and prompts |
 | NFR-M-01 | Done | one package per service, shared common/ |
 | NFR-M-02 | Done | docs/ADDING_A_DEVICE.md |
-| NFR-M-03 | Partial | Git repository and CI workflow ready; push to GitHub pending |
+| NFR-M-03 | Done | github.com/abdulwadood-001/final-year-project (private), branch v1.0-final; CI workflow .github/workflows/ci.yml |
 | NFR-M-04 | Done | OpenAPI at /api/docs, docs/API.md |
 | NFR-P-01 | Done | 60 sessions, 0 errors; latency rises but stays < 0.6 s |
 | NFR-P-02 | Done | 25 ms |
