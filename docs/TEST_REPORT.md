@@ -100,7 +100,7 @@ reports read well, but the model sometimes attaches a wrong reason to a correct 
 (e.g. described T1082 *System Information Discovery* as an SSH exploit), so the MITRE list
 shown next to each report comes from the rules, not from the LLM.
 
-## 6. Performance (NFR-P-01, -02, -05)
+## 6. Performance (NFR-P-01, -02, -04, -05)
 
 **60 concurrent attacker sessions** from 6 source IPs (10 each), all five protocols, 3 rounds:
 
@@ -122,6 +122,16 @@ an attacker could notice. The same test from **one** IP is stopped by the per-IP
 |---|---|---|
 | Event → dashboard WebSocket | p50 1.2 ms, max 25 ms | < 2 s |
 | Dashboard API endpoints (13) | worst median 29 ms | < 1 s |
+
+**Packet capture at 100 Mbit/s (NFR-P-04)** – `tests/pcap_stress.sh`: a capture identical to the
+pcap service (same image, 0.5 CPU, 128 MB, same tcpdump options) on the honeynet bridge while
+two test containers exchange paced traffic for 45 s:
+
+| Traffic | Sent | Captured | Dropped by kernel |
+|---|---|---|---|
+| TCP stream, 1400-byte writes, 100.0 Mbit/s | 562.5 MB | 516 907 packets (605 MB file) | **0** |
+| UDP 512-byte packets, 100.0 Mbit/s (≈ 24 400 packets/s) | 1 098 608 packets | 1 098 608 packets (626 MB file) | **0** |
+
 
 ## 7. Reliability
 

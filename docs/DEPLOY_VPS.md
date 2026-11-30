@@ -21,6 +21,29 @@ Only with the supervisor's written approval (SRS §7.3, `docs/SUPERVISOR_SIGNOFF
 Never open 5432 (database), 6379 (Redis) or the dashboard ports; they are bound to
 the server's loopback.
 
+### Or: Amazon Web Services (EC2)
+
+The same scripts work unchanged on AWS; only the console steps differ.
+
+1. **Account / credit**: AWS Free Tier machines (t2/t3.micro, 1 GB RAM) are too small for the
+   19 containers. Use **AWS Academy Learner Lab** or **AWS Educate** student credit if your
+   university offers it, otherwise a normal account (about USD 0.08/hour for a t3.large;
+   stop the instance when not needed, delete it after the evaluation).
+2. **EC2 → Launch instance**
+   * AMI: **Ubuntu Server 24.04 LTS (x86_64)**
+   * Type: **t3.large** (2 vCPU, 8 GB) — same as the Azure B2ms
+   * Key pair: **Import** `~/.ssh/honeybot_vps.pub` (Actions → Import key pair) and select it
+   * Storage: **64 GB gp3**
+3. **Security group** (inbound, source `0.0.0.0/0`, TCP): exactly the ports in the table
+   above (50022, 22, 23, 80, 443, 554, 1883, 2222, 2323, 8080–8082, 8443). Nothing else.
+4. **Elastic IP**: allocate one and associate it with the instance, so the address does not
+   change when the instance is stopped and started.
+5. Admin user on AWS Ubuntu images is **`ubuntu`** (not `azureuser`): use `ubuntu@<IP>` in
+   every command below.
+
+AWS permits honeypots on your own instances; the isolation firewall makes sure the
+instance never attacks anyone (AWS's acceptable-use policy forbids that).
+
 ## 2. Copy the project and run setup
 
 From the project folder on your PC (port 22 is still the real SSH at this point):

@@ -2,10 +2,10 @@
 
 | Status | Count | Meaning |
 |---|---|---|
-| Done | 102 | implemented and tested as the SRS describes |
+| Done | 103 | implemented and tested as the SRS describes |
 | Done – different technology | 9 | the function exists; another library/tool was used (reason given) – list these in the report as agreed changes |
 | Change request | 2 | done in a changed form; needs the supervisor's agreement |
-| Partial | 3 | needs people or an account (participants, GitHub) |
+| Partial | 2 | needs people or an account (participants, GitHub) |
 | Needs the public deployment | 2 | can only be measured on the approved internet-facing server |
 
 Evidence: `docs/TEST_REPORT.md`, `docs/MODEL_CARD.md`, `docs/CHANGES_V10.md` and the tests in `tests/`.
@@ -113,7 +113,7 @@ Evidence: `docs/TEST_REPORT.md`, `docs/MODEL_CARD.md`, `docs/CHANGES_V10.md` and
 | NFR-P-01 | Done | 60 sessions, 0 errors; latency rises but stays < 0.6 s |
 | NFR-P-02 | Done | 25 ms |
 | NFR-P-03 | Done | classification 1.8 ms; LLM report 10.6–16.3 s (mean 13.6 s) on the GPU, TEST_REPORT §5 |
-| NFR-P-04 | Partial | capture runs; 100 Mbit/s not stress-tested |
+| NFR-P-04 | Done | 100 Mbit/s for 45 s, 0 packets dropped (TCP stream and 1.1 M small UDP packets); `tests/pcap_stress.sh`, TEST_REPORT §6 |
 | NFR-P-05 | Done | worst 29 ms |
 | NFR-R-01 | Needs the public deployment | 99 % uptime over the evaluation period |
 | NFR-R-02 | Done | restart policies, firewall guard |
