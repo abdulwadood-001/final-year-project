@@ -332,6 +332,8 @@ services:
     profiles: ["llm"]
     restart: unless-stopped
     volumes: ["ollama_models:/root/.ollama"]
+    environment:
+      OLLAMA_KEEP_ALIVE: "-1"            # keep the model loaded: a cold load exceeds the 30 s report budget
     networks: [appnet]
     deploy:
       resources:

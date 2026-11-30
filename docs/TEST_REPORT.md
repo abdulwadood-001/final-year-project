@@ -84,6 +84,22 @@ Classifier latency 1.8 ms per session (target < 100 ms). LSTM forecaster: MAE 46
 events/h for "same as last hour" on held-out synthetic series; on the only three real lab
 series it is worse (4.1 vs 2.6) – too little real data yet (scope LI-6).
 
+**Threat narrator (NFR-P-03, report < 30 s).** Llama 3.1 8B through Ollama 0.12.6 on the
+laptop's RTX 4050 (93 % of the model on the GPU), 30 November 2026, five random lab sessions
+with more than two commands plus one daily briefing:
+
+| Report | Time | Source |
+|---|---|---|
+| Incident reports (5) | 10.6 / 13.3 / 13.4 / 14.3 / 16.3 s – mean 13.6 s | `llm:llama3.1:8b` |
+| Daily briefing | 15.0 s | `llm:llama3.1:8b` |
+
+All within 30 s. The cold load of the model takes about 3 minutes (184 s), longer than the
+budget, so the engine loads it once at start-up and Ollama keeps it in memory
+(`OLLAMA_KEEP_ALIVE=-1`); until it is loaded, reports use the template. Quality note: the
+reports read well, but the model sometimes attaches a wrong reason to a correct ATT&CK ID
+(e.g. described T1082 *System Information Discovery* as an SSH exploit), so the MITRE list
+shown next to each report comes from the rules, not from the LLM.
+
 ## 6. Performance (NFR-P-01, -02, -05)
 
 **60 concurrent attacker sessions** from 6 source IPs (10 each), all five protocols, 3 rounds:

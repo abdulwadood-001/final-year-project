@@ -70,7 +70,7 @@ Real attackers usually show up within minutes.
 | backup now | `docker compose exec backup /backup.sh` |
 | label real sessions | `docker compose exec intel python -m ml.label_tool sheet --days 3 --n 150 --out /app/data/label_sheet.csv` |
 | retrain on real data | `docker compose --profile train run --rm ml-train` |
-| enable the LLM narrator | `docker compose --profile llm up -d ollama`, set `OLLAMA_URL=http://ollama:11434` in `.env` |
+| LLM narrator | the B2ms has no GPU: an 8B model on 2 vCPUs takes far longer than 30 s per report, so leave `OLLAMA_URL` empty on the server (template reports). For the demo, the laptop runs the LLM (see USER_MANUAL) |
 | stop everything | `docker compose down` (data stays in volumes) |
 
 ## 6. Shutting down after the evaluation

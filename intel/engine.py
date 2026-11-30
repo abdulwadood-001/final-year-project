@@ -223,6 +223,12 @@ def main():
     ensure_schema()
     start_heartbeat("intel", interval=10)
     log.info("Threat intelligence engine started (every %ds)", INTERVAL)
+    try:                                 # load the local LLM in the background (slow cold start)
+        import threading
+        from ml import narrator
+        threading.Thread(target=narrator.warm_up, name="llm-warm-up", daemon=True).start()
+    except Exception as e:               # the engine must run without the AI modules
+        log.warning("LLM warm-up not started: %s", e)
     req = None
     while True:
         try:

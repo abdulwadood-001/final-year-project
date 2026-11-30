@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+import time
 import urllib.request
 
 from common.db import execute, fetchall, fetchdicts
@@ -98,6 +99,26 @@ def _http_json(url, body, headers=None):
                                  headers={"Content-Type": "application/json", **(headers or {})}, method="POST")
     with urllib.request.urlopen(req, timeout=TIMEOUT) as r:                   # nosec B310 - configured URL
         return json.loads(r.read())
+
+
+def warm_up(timeout=600):
+    """Load the local model into memory once and keep it there (keep_alive -1).
+    A cold load of an 8B model can take minutes on slow disks; after that a report takes
+    seconds, well inside TIMEOUT (NFR-P-03). Returns True when the model is ready."""
+    if not OLLAMA_URL:
+        return False
+    req = urllib.request.Request(OLLAMA_URL.rstrip("/") + "/api/generate",
+                                 data=json.dumps({"model": OLLAMA_MODEL, "prompt": "", "keep_alive": -1}).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    t = time.time()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:                # nosec B310 - configured URL
+            r.read()
+        log.info("LLM %s loaded in %.0f s", OLLAMA_MODEL, time.time() - t)
+        return True
+    except Exception as e:
+        log.warning("LLM warm-up failed (%s); reports use the template", type(e).__name__)
+        return False
 
 
 def ask_llm(summary):

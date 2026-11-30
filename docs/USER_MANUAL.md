@@ -61,7 +61,7 @@ Honeypots run only while the firewall heartbeat is fresh; if the firewall stops,
 | Backup now / verify / restore | `docker compose run --rm backup once` · `verify` · `restore <stamp>` |
 | Integrity check + redeploy | `bash deploy/integrity.sh` (cron: every 15 min) |
 | Monitoring | `docker compose --profile monitoring up -d` → Grafana http://127.0.0.1:3000 |
-| Local LLM narrator | `docker compose --profile llm up -d ollama` · `docker compose exec ollama ollama pull llama3.1:8b` · `OLLAMA_URL=http://ollama:11434` in `.env` · `docker compose up -d intel` |
+| Local LLM narrator | `docker compose --profile llm up -d ollama` · Ollama has no internet, so connect it only for the download: `docker network connect honeybot100_egress honeybot100_ollama` · `docker compose exec ollama ollama pull llama3.1:8b` · `docker network disconnect honeybot100_egress honeybot100_ollama` · `OLLAMA_URL=http://ollama:11434` in `.env` · `docker compose up -d intel`. Needs an NVIDIA GPU with ≥ 6 GB for reports under 30 s; the first load takes ~3 min, then the model stays in memory |
 | Retrain the AI | `RUNS=60 bash tests/gen_training_data.sh` (lab) · `docker compose --profile train run --rm ml-train` · `docker compose restart ml_api` · `python3 -m ml.model_card` |
 | Update code | `git pull && docker compose up -d --build` |
 | Stop (data kept) | `docker compose down` · delete everything incl. data: `docker compose down -v` |

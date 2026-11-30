@@ -68,7 +68,7 @@ def redis_client():
                                  socket_connect_timeout=1, socket_timeout=2)
         c.ping()
         _redis_client = c
-        log.info("Redis connected (%s)", REDIS_URL)
+        log.info("Redis connected (%s)", re.sub(r"//([^:/@]*):[^@]*@", r"//\1:***@", REDIS_URL))  # never log the password
     except Exception as e:
         log.warning("Redis unavailable (%s) – using in-memory state", e)
         _redis_client = None
