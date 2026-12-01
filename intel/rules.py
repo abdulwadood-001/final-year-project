@@ -277,12 +277,13 @@ def protocol_exploit():
 
 def stream_access():
     rows = fetchall("""
-        SELECT ip, session_id, min(payload) FROM events
+        SELECT ip, session_id, min(payload), min(protocol) FROM events
         WHERE event_type='stream_access' AND ts > NOW() - INTERVAL '15 minutes'
         GROUP BY ip, session_id
     """)
+    # RTSP (port 554) or the web live view (HTTP) – same act, same detection
     return [_det(ip, "VIDEO_STREAM_ACCESS", "MEDIUM", f"Camera stream opened with default credentials: {url}",
-                 "RTSP", "cctv", sid) for ip, sid, url in rows]
+                 proto or "RTSP", "cctv", sid) for ip, sid, url, proto in rows]
 
 
 def multi_protocol():

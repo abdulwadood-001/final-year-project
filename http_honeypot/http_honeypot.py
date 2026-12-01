@@ -201,7 +201,8 @@ label{font-size:12px;color:#9aa4ae;display:block;margin:10px 0 4px}input,select{
 button{margin-top:18px;width:100%;padding:9px;background:#c8102e;border:0;color:#fff;font-weight:bold;cursor:pointer}
 .err{background:#4a1f25;color:#ff9aa5;padding:7px;font-size:12px;margin-bottom:8px}
 .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;padding:18px}.cam{background:#000;height:220px;position:relative;border:1px solid #3a424b}
-.cam span{position:absolute;left:8px;top:6px;font-size:11px;color:#fff;font-family:monospace}.cam i{position:absolute;right:8px;top:6px;color:#e33;font-size:11px;font-style:normal}
+.cam video{width:100%;height:100%;object-fit:cover;display:block}
+.cam span{position:absolute;left:8px;top:6px;font-size:11px;color:#fff;font-family:monospace;z-index:1}.cam i{position:absolute;right:8px;top:6px;color:#e33;font-size:11px;font-style:normal}
 .side{padding:18px;font-size:12px;line-height:1.9}"""
 
 CCTV_LOGIN = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>WEB SERVICE</title><style>{css}</style></head>
@@ -210,7 +211,7 @@ CCTV_LOGIN = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>WEB SERV
 <label>Password</label><input type="password" name="password"><label>Language</label><select><option>English</option></select>
 <button type="submit">Login</button></form></div></body></html>"""
 
-CCTV_LIVE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>WEB SERVICE</title><meta http-equiv="refresh" content="10"><style>{css}</style></head>
+CCTV_LIVE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>WEB SERVICE</title><meta http-equiv="refresh" content="60"><style>{css}</style></head>
 <body><div class="top"><b>Network Camera &middot; {model}</b><div><a href="/live">Live View</a><a href="/settings">Setup</a>
 <a href="/cgi-bin/snapshot.cgi">Snapshot</a><a href="/logout">Logout ({user})</a></div></div>
 <div style="display:grid;grid-template-columns:3fr 1fr"><div class="grid">{cams}</div>
@@ -265,8 +266,11 @@ async def cctv_live(request: Request):
         return RedirectResponse("/", status_code=302)
     st = STATE.get("cctv")
     names = ["Front Door", "Parking Lot", "Loading Bay", "Warehouse"]
+    # CH1 plays the same H.264 clip the RTSP stream sends (MP4 for the browser)
     cams = "".join(f'<div class="cam"><span>CH{i+1} {n}</span>'
-                   f'{"<i>&#9679; MOTION</i>" if (st["motion"] == "true" and i == 0) else ""}</div>'
+                   f'{"<i>&#9679; MOTION</i>" if (st["motion"] == "true" and i == 0) else ""}'
+                   + ('<video src="/video/ch1.mp4" autoplay muted loop playsinline></video>' if i == 0 else "")
+                   + '</div>'
                    for i, n in enumerate(names))
     return CCTV_LIVE.format(css=CCTV_CSS, model=st["model"], user=html.escape(user), cams=cams, serial=st["serial"],
                             fw=st["firmware"], res=st["resolution"], rec=st["recording"],
@@ -309,6 +313,46 @@ async def cctv_upgrade(request: Request):
 async def cctv_logout(request: Request):
     WEB_TOKENS.pop(request.cookies.get("WebSession"), None)
     return RedirectResponse("/", status_code=302)
+
+
+LIVE_MP4 = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "rtsp_honeypot", "media", "camera.mp4")
+try:
+    with open(LIVE_MP4, "rb") as _f:
+        LIVE_MP4_BYTES = _f.read()
+except OSError:
+    LIVE_MP4_BYTES = b""
+
+
+@cctv.get("/video/ch1.mp4")
+async def cctv_video(request: Request):
+    """Live view of channel 1 in the browser. Supports Range requests (Safari needs them).
+    Opening the stream is the same act as over RTSP, so it is logged as stream_access."""
+    if not (request.state.basic_ok or _cctv_user(request)):
+        return Response("401 Unauthorized", status_code=401,
+                        headers={"WWW-Authenticate": 'Basic realm="Login to 6C02E1A4B9F3"'})
+    data, size = LIVE_MP4_BYTES, len(LIVE_MP4_BYTES)
+    if not size:
+        return Response("Stream unavailable", status_code=503)
+    start, end = 0, size - 1
+    rng = request.headers.get("range", "")
+    if rng.startswith("bytes="):
+        try:
+            a, b = rng[6:].split(",")[0].split("-")
+            start = int(a) if a else max(0, size - int(b))
+            end = min(int(b), size - 1) if (a and b) else end
+        except ValueError:
+            start, end = 0, size - 1
+        if start >= size or start > end:
+            return Response(status_code=416, headers={"Content-Range": f"bytes */{size}"})
+    if start == 0:                                   # once per playback, not per byte range
+        request.state.hs.event("stream_access", payload="http://<camera>/video/ch1.mp4",
+                               channel=1, via="web live view", user=_cctv_user(request) or "basic-auth")
+    headers = {"Accept-Ranges": "bytes", "Content-Length": str(end - start + 1), "Cache-Control": "no-store"}
+    if rng.startswith("bytes="):
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+        return Response(data[start:end + 1], status_code=206, media_type="video/mp4", headers=headers)
+    return Response(data, media_type="video/mp4", headers=headers)
 
 
 @cctv.get("/cgi-bin/snapshot.cgi")

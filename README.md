@@ -31,7 +31,7 @@ React SOC dashboard behind HTTPS and a session login, in an isolated, hardened D
 
 | Device | Protocols (host port) | What attackers get |
 |---|---|---|
-| CCTV camera (IPC-HFW2431S) | RTSP 554, HTTP 8080 / HTTPS 8443 | web panel with login, live view and firmware upload; RTSP Basic/Digest auth and a **real H.264 stream** (TCP-interleaved RTP) |
+| CCTV camera (IPC-HFW2431S) | RTSP 554, HTTP 8080 / HTTPS 8443 | web panel with login, **live view playing the camera video in the browser** (CH1) and firmware upload; RTSP Basic/Digest auth and a **real H.264 stream** (TCP-interleaved RTP). Watching on either is logged as VIDEO_STREAM_ACCESS |
 | Smart lock (SL-200) | SSH 2222, HTTP REST 8081, MQTT 1883 | Dropbear-style shell with `lockctl`; token REST API; `lock/cmd` topic. Unlocking on one protocol is visible on all |
 | Industrial sensor (ISN-4000) | Telnet 2323, MQTT 1883, HTTP HMI 8082 | BusyBox shell with `sensorctl`; live telemetry with Gaussian noise; writable alarm thresholds |
 
@@ -103,7 +103,7 @@ Optional: `docker compose --profile monitoring up -d` (Prometheus/Grafana on 127
 
 ```
 common/      db (logging, outage spool) · state · fakeshell · capture · limits · guard · integrity · privacy
-*_honeypot/  ssh · telnet · http · mqtt · rtsp (+ video.py, media/camera.h264) · device_state
+*_honeypot/  ssh · telnet · http · mqtt · rtsp (+ video.py, media/camera.h264 and camera.mp4 for the web live view) · device_state
 intel/       engine · rules · mitre · correlate · geo · yara_scan · clamav · reputation · pcap · stix · report
 ml/          features · ground_truth · train · model · lstm · service (ml_api) · scoring · narrator · model_card
 alerts/      notifier · alerts.yaml          api/   api · auth
