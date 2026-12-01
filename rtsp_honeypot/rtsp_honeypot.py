@@ -50,9 +50,18 @@ PUBLIC = "OPTIONS, DESCRIBE, SETUP, TEARDOWN, PLAY, PAUSE, GET_PARAMETER, SET_PA
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | rtsp | %(message)s")
 log = logging.getLogger("rtsp")
 
-def sdp(sess):
+def camera_channel(url):
+    """Camera channel (1–4) a stream URL asks for: Dahua '?channel=N', Hikvision
+    '/Streaming/Channels/N01', or '/chN' / '/channelN'; channel 1 otherwise."""
+    m = (re.search(r"[?&]channel=(\d+)", url, re.I) or re.search(r"/Channels/(\d)0\d", url, re.I)
+         or re.search(r"/ch(?:annel)?(\d+)(?![\d.])", url, re.I))
+    n = int(m.group(1)) if m else 1
+    return n if 1 <= n <= 4 else 1
+
+
+def sdp(sess, cam=1):
     """SDP of the clip that is really streamed (video only); the old static SDP if no clip."""
-    c = video.clip()
+    c = video.clip(cam)
     if c is None:
         return SDP_TEMPLATE.format(sess=sess)
     return ("v=0\r\n"
@@ -125,6 +134,7 @@ class RTSPConn:
         self.playing = False
         self.requests = 0
         self.channel = None            # interleaved RTP channel chosen in SETUP
+        self.cam = 1                   # camera channel (1–4) from the stream URL
         self.stop = asyncio.Event()
         self.streamer = None
 
@@ -261,12 +271,15 @@ class RTSPConn:
         if not self.authed and not self.check_auth(method, headers):
             await asyncio.sleep(0.3)
             return self.unauthorized(cseq)
+        if method in ("DESCRIBE", "SETUP") and not self.playing:
+            self.cam = camera_channel(url)
         if method == "DESCRIBE":
             if unknown:
                 return self.reply(404, "Stream Not Found", cseq)
             return self.reply(200, "OK", cseq, {"Content-Base": url.rstrip("/") + "/",
                                                 "Content-Type": "application/sdp",
-                                                "x-Accept-Dynamic-Rate": "1"}, sdp(random.randint(10**9, 10**10)))
+                                                "x-Accept-Dynamic-Rate": "1"},
+                              sdp(random.randint(10**9, 10**10), self.cam))
         if method == "SETUP":
             if self.bad_session(headers, required=False):
                 return self.reply(454, "Session Not Found", cseq)
@@ -294,7 +307,7 @@ class RTSPConn:
                 self.playing = True
                 v = int(STATE.field("cctv", "viewers", "0") or 0) + 1
                 STATE.set("cctv", actor=f"rtsp:{self.ip}", viewers=v)
-                self.s.event("stream_access", payload=url, path=path)
+                self.s.event("stream_access", payload=url, path=path, channel=self.cam)
             self.reply(200, "OK", cseq, {"Session": self.rtsp_session or "0", "Range": "npt=0.000-",
                                          "RTP-Info": f"url={url.rstrip('/')}/trackID=0;seq=0;rtptime=0"})
             await self.w.drain()
@@ -304,7 +317,8 @@ class RTSPConn:
                 def done(nbytes, secs):
                     self.s.event("stream_sent", payload=f"{nbytes} bytes in {secs:.0f} s", bytes=nbytes,
                                  seconds=round(secs, 1))
-                self.streamer = asyncio.create_task(video.stream(self.w, self.channel, self.stop, done))
+                self.streamer = asyncio.create_task(video.stream(self.w, self.channel, self.stop, done,
+                                                                  cam=self.cam))
             return None
         if method in ("PAUSE", "TEARDOWN"):
             self.stop.set()

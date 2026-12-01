@@ -1,7 +1,8 @@
 """
 HoneyBot-IoT — real H.264 video for the fake camera (FR-CC-01, FR-RT-02).
 
-A short synthetic clip (media/camera.h264, made by make_clip.py) is played in a loop as an
+A short synthetic clip per channel (media/camera.h264 for channel 1, camera_ch2..4.h264,
+made by make_clip.py) is played in a loop as an
 RTP stream (RFC 6184: single NAL unit packets, FU-A fragments for large NAL units) inside
 the RTSP TCP connection ("interleaved", RFC 2326 §10.12). UDP is not offered: sending UDP to
 the attacker would be a NEW outbound connection, which the isolation firewall blocks on
@@ -16,7 +17,9 @@ import random
 import struct
 import time
 
-CLIP = os.environ.get("RTSP_CLIP", os.path.join(os.path.dirname(os.path.abspath(__file__)), "media", "camera.h264"))
+MEDIA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "media")
+CLIP = os.environ.get("RTSP_CLIP", os.path.join(MEDIA, "camera.h264"))
+CHANNELS = (1, 2, 3, 4)
 FPS = 12
 CLOCK = 90000
 MTU = 1400
@@ -73,14 +76,25 @@ class Clip:
                 f"{base64.b64encode(self.sps).decode()},{base64.b64encode(self.pps).decode()}")
 
 
-_clip = None
+_clips = {}
 
 
-def clip():
-    global _clip
-    if _clip is None and os.path.exists(CLIP):
-        _clip = Clip()
-    return _clip
+def clip_path(cam=1):
+    return CLIP if cam == 1 else os.path.join(MEDIA, f"camera_ch{cam}.h264")
+
+
+def clip(cam=1):
+    """The clip of camera channel `cam` (1–4); channel 1 if that channel has no clip."""
+    cam = cam if cam in CHANNELS else 1
+    if cam not in _clips:
+        path = clip_path(cam)
+        if os.path.exists(path):
+            _clips[cam] = Clip(path)
+        elif cam != 1:
+            return clip(1)
+        else:
+            return None
+    return _clips[cam]
 
 
 def packetize(nal, seq, ts, ssrc, last_in_frame):
@@ -101,9 +115,10 @@ def packetize(nal, seq, ts, ssrc, last_in_frame):
     return out, seq
 
 
-async def stream(writer, channel, stop, session_event=None):
-    """Send the looped clip until `stop` is set, the client leaves or MAX_SECONDS pass."""
-    c = clip()
+async def stream(writer, channel, stop, session_event=None, cam=1):
+    """Send the looped clip of camera channel `cam` (interleaved RTP `channel`) until `stop`
+    is set, the client leaves or MAX_SECONDS pass."""
+    c = clip(cam)
     if c is None or _active["n"] >= MAX_STREAMS:
         return 0
     _active["n"] += 1

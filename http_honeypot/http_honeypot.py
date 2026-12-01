@@ -266,10 +266,11 @@ async def cctv_live(request: Request):
         return RedirectResponse("/", status_code=302)
     st = STATE.get("cctv")
     names = ["Front Door", "Parking Lot", "Loading Bay", "Warehouse"]
-    # CH1 plays the same H.264 clip the RTSP stream sends (MP4 for the browser)
+    # every channel plays the same H.264 clip its RTSP stream sends (MP4 for the browser)
     cams = "".join(f'<div class="cam"><span>CH{i+1} {n}</span>'
                    f'{"<i>&#9679; MOTION</i>" if (st["motion"] == "true" and i == 0) else ""}'
-                   + ('<video src="/video/ch1.mp4" autoplay muted loop playsinline></video>' if i == 0 else "")
+                   + (f'<video src="/video/ch{i+1}.mp4" autoplay muted loop playsinline></video>'
+                      if LIVE_MP4_BYTES.get(i + 1) else "")
                    + '</div>'
                    for i, n in enumerate(names))
     return CCTV_LIVE.format(css=CCTV_CSS, model=st["model"], user=html.escape(user), cams=cams, serial=st["serial"],
@@ -315,23 +316,27 @@ async def cctv_logout(request: Request):
     return RedirectResponse("/", status_code=302)
 
 
-LIVE_MP4 = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                        "rtsp_honeypot", "media", "camera.mp4")
-try:
-    with open(LIVE_MP4, "rb") as _f:
-        LIVE_MP4_BYTES = _f.read()
-except OSError:
-    LIVE_MP4_BYTES = b""
+MEDIA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rtsp_honeypot", "media")
+LIVE_MP4_BYTES = {}
+for _ch in (1, 2, 3, 4):
+    try:
+        with open(os.path.join(MEDIA_DIR, "camera.mp4" if _ch == 1 else f"camera_ch{_ch}.mp4"), "rb") as _f:
+            LIVE_MP4_BYTES[_ch] = _f.read()
+    except OSError:
+        pass
 
 
-@cctv.get("/video/ch1.mp4")
-async def cctv_video(request: Request):
-    """Live view of channel 1 in the browser. Supports Range requests (Safari needs them).
+@cctv.get("/video/ch{ch}.mp4")
+async def cctv_video(request: Request, ch: int):
+    """Live view of channel 1–4 in the browser. Supports Range requests (Safari needs them).
     Opening the stream is the same act as over RTSP, so it is logged as stream_access."""
     if not (request.state.basic_ok or _cctv_user(request)):
         return Response("401 Unauthorized", status_code=401,
                         headers={"WWW-Authenticate": 'Basic realm="Login to 6C02E1A4B9F3"'})
-    data, size = LIVE_MP4_BYTES, len(LIVE_MP4_BYTES)
+    if ch not in (1, 2, 3, 4):
+        return Response("Channel not found", status_code=404)
+    data = LIVE_MP4_BYTES.get(ch, b"")
+    size = len(data)
     if not size:
         return Response("Stream unavailable", status_code=503)
     start, end = 0, size - 1
@@ -346,8 +351,8 @@ async def cctv_video(request: Request):
         if start >= size or start > end:
             return Response(status_code=416, headers={"Content-Range": f"bytes */{size}"})
     if start == 0:                                   # once per playback, not per byte range
-        request.state.hs.event("stream_access", payload="http://<camera>/video/ch1.mp4",
-                               channel=1, via="web live view", user=_cctv_user(request) or "basic-auth")
+        request.state.hs.event("stream_access", payload=f"http://<camera>/video/ch{ch}.mp4",
+                               channel=ch, via="web live view", user=_cctv_user(request) or "basic-auth")
     headers = {"Accept-Ranges": "bytes", "Content-Length": str(end - start + 1), "Cache-Control": "no-store"}
     if rng.startswith("bytes="):
         headers["Content-Range"] = f"bytes {start}-{end}/{size}"

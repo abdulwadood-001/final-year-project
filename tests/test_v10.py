@@ -707,3 +707,34 @@ def test_dataset_has_the_new_features(ip):
     assert "cmd_text" not in row and row["duration_s"] >= 0
     head = next(csv.reader(io.StringIO(to_csv(build_dataset(1)))))
     assert head[-2:] == ["attack_types", "label"]
+
+
+# ── camera: four channels with their own video (web live view and RTSP) ─────────
+def test_camera_web_live_view_has_four_channel_videos(monkeypatch):
+    h, s, c = _http(monkeypatch)
+    basic = {"Authorization": "Basic YWRtaW46MTIzNDU="}
+    assert c.get("/video/ch2.mp4").status_code == 401                 # needs the login
+    sizes = set()
+    for ch in (1, 2, 3, 4):
+        r = c.get(f"/video/ch{ch}.mp4", headers=basic)
+        assert r.status_code == 200 and r.headers["content-type"] == "video/mp4"
+        assert r.content[4:8] == b"ftyp"
+        sizes.add(len(r.content))
+    assert len(sizes) == 4                                            # four different clips
+    assert [e["channel"] for e in s.of("stream_access")] == [1, 2, 3, 4]
+    assert c.get("/video/ch5.mp4", headers=basic).status_code == 404
+    r = c.get("/video/ch3.mp4", headers={**basic, "Range": "bytes=0-99"})
+    assert r.status_code == 206 and len(r.content) == 100
+
+
+def test_rtsp_streams_the_channel_in_the_url():
+    from rtsp_honeypot import rtsp_honeypot as r, video
+    assert r.camera_channel("rtsp://h/cam/realmonitor?channel=3&subtype=0") == 3
+    assert r.camera_channel("rtsp://h/Streaming/Channels/201") == 2
+    assert r.camera_channel("rtsp://h/ch4") == 4
+    assert r.camera_channel("rtsp://h/live") == 1
+    assert r.camera_channel("rtsp://h/cam/realmonitor?channel=9") == 1
+    clips = [video.clip(ch) for ch in (1, 2, 3, 4)]
+    assert all(len(c.frames) == 120 for c in clips)
+    assert len({c.frames[5][0] for c in clips}) == 4                  # really different video
+    assert video.clip(9) is clips[0]
