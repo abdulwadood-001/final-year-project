@@ -1,39 +1,39 @@
-# Module 8 evaluation (2026-11-29T20:41:17+00:00)
+# Module 8 evaluation (2026-12-03T17:01:25+00:00)
 
-1710 labelled sessions of 1797; 5-fold StratifiedGroupKFold by source IP. Classes: {'protocol_exploit': 61, 'brute_force': 812, 'port_scan': 562, 'malware_delivery': 141, 'botnet_c2': 96, 'normal': 38}.
+1871 labelled sessions of 5086; 5-fold StratifiedGroupKFold by source IP. Classes: {'port_scan': 475, 'protocol_exploit': 240, 'brute_force': 669, 'malware_delivery': 131, 'botnet_c2': 320, 'normal': 36}.
 
 | Model | Sessions | Accuracy | Macro F1 |
 |---|---|---|---|
-| XGBoost (all features) | 1710 | 0.879 | 0.834 |
-| XGBoost without rule features | 1710 | 0.879 | 0.832 |
-| Rule baseline (weak labels) | 1710 | 0.543 | 0.485 |
+| XGBoost (all features) | 1871 | 0.982 | 0.935 |
+| XGBoost without rule features | 1871 | 0.980 | 0.934 |
+| Rule baseline (weak labels) | 1871 | 0.645 | 0.525 |
 
 Per class (XGBoost, all features):
 
 | Class | Precision | Recall | F1 | Support |
 |---|---|---|---|---|
-| malware_delivery | 0.422 | 0.674 | 0.519 | 141 |
-| botnet_c2 | 0.979 | 0.979 | 0.979 | 96 |
-| protocol_exploit | 1.000 | 1.000 | 1.000 | 61 |
-| brute_force | 0.928 | 0.839 | 0.881 | 812 |
-| port_scan | 0.979 | 0.977 | 0.978 | 562 |
-| normal | 0.697 | 0.605 | 0.648 | 38 |
+| malware_delivery | 0.985 | 0.985 | 0.985 | 131 |
+| botnet_c2 | 0.997 | 0.988 | 0.992 | 320 |
+| protocol_exploit | 0.976 | 0.996 | 0.986 | 240 |
+| brute_force | 0.997 | 1.000 | 0.999 | 669 |
+| port_scan | 0.981 | 0.968 | 0.975 | 475 |
+| normal | 0.658 | 0.694 | 0.676 | 36 |
 
 Confusion matrix (rows = true, columns = predicted):
 
 | | malware_delivery | botnet_c2 | protocol_exploit | brute_force | port_scan | normal |
 |---|---|---|---|---|---|---|
-| malware_delivery | 95 | 0 | 0 | 46 | 0 | 0 |
-| botnet_c2 | 0 | 94 | 0 | 1 | 1 | 0 |
-| protocol_exploit | 0 | 0 | 61 | 0 | 0 | 0 |
-| brute_force | 130 | 0 | 0 | 681 | 0 | 1 |
-| port_scan | 0 | 2 | 0 | 2 | 549 | 9 |
-| normal | 0 | 0 | 0 | 4 | 11 | 23 |
+| malware_delivery | 129 | 0 | 2 | 0 | 0 | 0 |
+| botnet_c2 | 0 | 316 | 4 | 0 | 0 | 0 |
+| protocol_exploit | 0 | 1 | 239 | 0 | 0 | 0 |
+| brute_force | 0 | 0 | 0 | 669 | 0 | 0 |
+| port_scan | 1 | 0 | 0 | 1 | 460 | 13 |
+| normal | 1 | 0 | 0 | 1 | 9 | 25 |
 
-Isolation Forest: alert threshold 0.7672; AUC when a class was never seen in training: {'malware_delivery': 0.466, 'botnet_c2': 0.866, 'protocol_exploit': 0.929, 'brute_force': 0.566, 'port_scan': 0.807, 'normal': 0.736}.
+Isolation Forest: alert threshold 0.6344; AUC when a class was never seen in training: {'malware_delivery': 0.703, 'botnet_c2': 0.793, 'protocol_exploit': 0.794, 'brute_force': 0.503, 'port_scan': 0.736, 'normal': 0.556}.
 
-LSTM forecaster (60 epochs, 6000 windows): MAE 46.54 events/hour vs 50.52 for 'same as last hour'; on real data 4.14 vs 2.63.
+LSTM forecaster (60 epochs, 6000 windows): MAE 46.54 events/hour vs 50.52 for 'same as last hour'; no real series of 30 h yet.
 
-Inference latency: 3.24 ms per session (target < 100 ms).
+Inference latency: 2.65 ms per session (target < 100 ms).
 
-Top features: distinct_cmds, commands, cmd_entropy, exec_attempts, mqtt_control, state_changes, mqtt_publishes, rtsp_requests, proto_SSH, proto_RTSP, mean_cmd_len, max_cmd_len
+Top features: proto_RTSP, mean_cmd_len, ip_payload_2m, device_exploits, rtsp_requests, ip_rtsp_2m, snapshot_grabs, reading_writes, ip_commands_2m, ip_control_2m, distinct_usernames, mqtt_publishes

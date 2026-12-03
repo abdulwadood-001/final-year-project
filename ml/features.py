@@ -63,6 +63,9 @@ RULE_FEATURES = {
     "exec_attempts", "file_events", "http_404", "mqtt_publishes", "mqtt_wildcard_subs", "mqtt_control",
     "rtsp_route_probes", "malformed", "state_changes", "cmd_discovery", "cmd_busybox", "ip_protocols_1h",
     "captured_files", "captured_elf",
+    # the device rules count these events directly
+    "pin_attempts", "snapshot_grabs", "device_exploits", "firmware_uploads", "log_wipes", "reading_writes",
+    "mqtt_retained",
 }
 
 FEATURE_SQL = """
@@ -106,9 +109,56 @@ ev AS (
            COUNT(*) FILTER (WHERE e.raw->>'exit_code' = '127')              AS cmd_not_found,
            COALESCE(avg(length(e.payload)), 0)                              AS mean_payload_len,
            COALESCE(max(length(e.payload)), 0)                              AS max_payload_len,
-           left(string_agg(e.command, ' ' ORDER BY e.id) FILTER (WHERE e.event_type='command'), 4000) AS cmd_text
+           left(string_agg(e.command, ' ' ORDER BY e.id) FILTER (WHERE e.event_type='command'), 4000) AS cmd_text,
+           -- device-specific behaviour (v1.0, 3 Dec)
+           COUNT(*) FILTER (WHERE e.event_type='pin_attempt')               AS pin_attempts,
+           COUNT(*) FILTER (WHERE e.event_type='snapshot_access')           AS snapshot_grabs,
+           COUNT(*) FILTER (WHERE e.event_type IN ('camera_auth_bypass','camera_cmd_injection')) AS device_exploits,
+           COUNT(*) FILTER (WHERE e.event_type='firmware_upload')           AS firmware_uploads,
+           COUNT(*) FILTER (WHERE e.event_type='log_tamper'
+                              OR e.command ~* '(lockctl\\s+log\\s+(clear|purge|reset|-c)|rm\\s.*(/var/log|lock\\.log))') AS log_wipes,
+           COUNT(*) FILTER (WHERE e.event_type='sensor_spoof'
+                              OR (e.event_type='mqtt_publish'
+                                  AND e.raw->>'topic' ~ '^sensor/(temperature|pressure|humidity|alarm)$')) AS reading_writes,
+           COUNT(*) FILTER (WHERE e.event_type='mqtt_publish' AND e.raw->>'retain' = 'true') AS mqtt_retained,
+           COUNT(DISTINCT e.raw->>'topic') FILTER (WHERE e.event_type='mqtt_publish') AS distinct_topics,
+           COUNT(*) FILTER (WHERE e.event_type='http_request'
+                              AND e.raw->>'method' IN ('POST','PUT','DELETE','PATCH')) AS http_writes,
+           COUNT(*) FILTER (WHERE e.event_type='http_request' AND e.raw->>'status' ~ '^5') AS http_5xx,
+           COUNT(DISTINCT e.raw->>'path') FILTER (WHERE e.event_type='http_request') AS distinct_paths
     FROM events e JOIN s ON s.session_id = e.session_id
     GROUP BY e.session_id
+),
+-- what the same source IP did in the 2 minutes around this session: a login-only connection of
+-- a malware run looks like brute force on its own, but the IP downloads a payload a moment later
+-- (short window: one attacker's burst, not everything that IP did all hour)
+ipsess AS (
+    SELECT s2.session_id, s2.ip, s2.started_at FROM sessions s2
+    WHERE s2.ip IN (SELECT ip FROM s)
+      AND s2.started_at > NOW() - INTERVAL '{days} days' - INTERVAL '2 minutes'
+),
+ipev AS (
+    SELECT e.session_id,
+           COUNT(*) FILTER (WHERE e.event_type='auth')                       AS au,
+           COUNT(*) FILTER (WHERE e.event_type='command')                    AS cm,
+           COUNT(*) FILTER (WHERE e.event_type IN ('download_attempt','exec_attempt','file_capture')
+                              OR e.command ~* '\\m(wget|curl|tftp|ftpget)\\M') AS dl,
+           COUNT(*) FILTER (WHERE e.event_type IN ('mqtt_publish','state_change')) AS ctl,
+           COUNT(*) FILTER (WHERE e.event_type='http_request')               AS ht,
+           COUNT(*) FILTER (WHERE e.event_type IN ('rtsp_request','rtsp_route_probe')) AS rt,
+           COUNT(*) FILTER (WHERE e.event_type IN ('pin_attempt','snapshot_access','camera_auth_bypass',
+                              'camera_cmd_injection','firmware_upload','log_tamper','sensor_spoof')) AS dev
+    FROM events e JOIN ipsess p ON p.session_id = e.session_id
+    GROUP BY e.session_id
+),
+ipwin AS (
+    SELECT s.session_id, sum(v.au) AS ip_auth_2m, sum(v.cm) AS ip_commands_2m, sum(v.dl) AS ip_payload_2m,
+           sum(v.ctl) AS ip_control_2m, sum(v.ht) AS ip_http_2m, sum(v.rt) AS ip_rtsp_2m,
+           sum(v.dev) AS ip_device_attacks_2m
+    FROM s JOIN ipsess p ON p.ip = s.ip AND p.started_at BETWEEN s.started_at - INTERVAL '2 minutes'
+                                                            AND s.started_at + INTERVAL '2 minutes'
+           JOIN ipev v ON v.session_id = p.session_id
+    GROUP BY s.session_id
 ),
 gaps AS (
     SELECT session_id, avg(gap) AS mean_gap_s, coalesce(stddev_samp(gap), 0) AS std_gap_s
@@ -167,9 +217,20 @@ SELECT s.session_id::text, s.ip, s.protocol, s.device, s.started_at,
        round(COALESCE(gaps.mean_gap_s, 0)::numeric, 3) AS mean_gap_s,
        round(COALESCE(gaps.std_gap_s, 0)::numeric, 3) AS std_gap_s,
        ipctx.ip_protocols_1h, ipctx.ip_sessions_1h,
+       COALESCE(ev.pin_attempts, 0) AS pin_attempts, COALESCE(ev.snapshot_grabs, 0) AS snapshot_grabs,
+       COALESCE(ev.device_exploits, 0) AS device_exploits, COALESCE(ev.firmware_uploads, 0) AS firmware_uploads,
+       COALESCE(ev.log_wipes, 0) AS log_wipes, COALESCE(ev.reading_writes, 0) AS reading_writes,
+       COALESCE(ev.mqtt_retained, 0) AS mqtt_retained, COALESCE(ev.distinct_topics, 0) AS distinct_topics,
+       COALESCE(ev.http_writes, 0) AS http_writes, COALESCE(ev.http_5xx, 0) AS http_5xx,
+       COALESCE(ev.distinct_paths, 0) AS distinct_paths,
+       COALESCE(ipwin.ip_auth_2m, 0) AS ip_auth_2m, COALESCE(ipwin.ip_commands_2m, 0) AS ip_commands_2m,
+       COALESCE(ipwin.ip_payload_2m, 0) AS ip_payload_2m, COALESCE(ipwin.ip_control_2m, 0) AS ip_control_2m,
+       COALESCE(ipwin.ip_http_2m, 0) AS ip_http_2m, COALESCE(ipwin.ip_rtsp_2m, 0) AS ip_rtsp_2m,
+       COALESCE(ipwin.ip_device_attacks_2m, 0) AS ip_device_attacks_2m,
        COALESCE(lab.attack_types, '{{}}') AS attack_types
 FROM s
 LEFT JOIN ev ON ev.session_id = s.session_id
+LEFT JOIN ipwin ON ipwin.session_id = s.session_id
 LEFT JOIN gaps ON gaps.session_id = s.session_id
 LEFT JOIN cap ON cap.session_id = s.session_id
 LEFT JOIN ipctx ON ipctx.session_id = s.session_id

@@ -68,5 +68,10 @@ simulator scenario (`-s devices`):
 | Sensor | ALARM_SUPPRESSION | `alarm_enabled=off` and extreme thresholds really silence the alarm |
 | Sensor | SENSOR_FLOOD | 100+ publishes to `sensor/#` in 5 minutes |
 
+AI retrained on the same day: 18 new features (device behaviour and what the same IP did within
+2 minutes), fresh data from all 21 scenarios with one source address per run
+(`tests/gen_training_data.py`; before, Docker had re-used 5 addresses for every run), and a held-out
+test (`ml/holdout.py`): **95.9 %** on 439 unseen sessions, 98.2 % in grouped CV (was 87.9 %).
+
 Tests: `tests/test_device_attacks.py` (16 tests, including one that checks harmless use raises
 nothing). Full suite after the change: 177 passed, 1 skipped.

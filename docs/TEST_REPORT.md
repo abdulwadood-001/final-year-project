@@ -74,13 +74,20 @@ network. Honeypots refuse to start without a fresh firewall heartbeat.
 
 Full detail, per-class table and confusion matrix: `docs/MODEL_CARD.md`.
 
-| Model (5-fold CV, grouped by source IP, 1 710 labelled sessions) | Accuracy | Macro F1 |
-|---|---|---|
-| XGBoost | **87.9 %** | **0.834** |
-| XGBoost without the rules' features | 87.9 % | 0.832 |
-| Rule engine on the same sessions | 54.3 % | 0.485 |
+Model of 3 December 2026 (64 features, including the device attacks and 2-minute attacker context):
 
-Classifier latency 3.1 ms per session in a batch, 6.6 ms for a single session through the ML API
+| Test | Sessions | XGBoost accuracy | Macro F1 | Rule engine |
+|---|---|---|---|---|
+| 5-fold CV grouped by source IP | 1 871 | **98.2 %** | **0.935** | 64.5 % |
+| Same, without the rules' features | 1 871 | 98.0 % | 0.934 | – |
+| **Held-out runs, never seen in training** (149 IPs) | 439 | **95.9 %** | **0.854** | 56.7 % |
+
+The previous model (29 November) scored 87.9 % in CV. Its training data had a flaw found on
+3 December: Docker gave all runs the same few addresses, so per-attacker context could not be
+used. The generator now gives every run its own address (`tests/gen_training_data.py`). Weakest
+class: *normal* (8 held-out sessions, F1 0.31) – a single banner grab looks like a scan probe.
+
+Classifier latency 2.7–3.1 ms per session in a batch, 6.6 ms for a single session through the ML API
 (re-measured 3 December 2026; target < 100 ms). LSTM forecaster: MAE 46.5 vs 50.5
 events/h for "same as last hour" on held-out synthetic series; on the only three real lab
 series it is worse (4.1 vs 2.6) – too little real data yet (scope LI-6).

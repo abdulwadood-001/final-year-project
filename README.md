@@ -73,8 +73,9 @@ Every interaction is one row in `events`. Every 30 s the intelligence engine:
 7. sends **alerts** (Telegram, Slack, e-mail) with per type/protocol/device thresholds,
    de-duplication and escalation.
 
-**AI results** (5-fold CV grouped by attacker IP, labels independent of the rules): accuracy
-87.9 %, macro F1 0.834 vs 54.3 % for the rule engine; about 3 ms per session. See `docs/MODEL_CARD.md`.
+**AI results** (labels independent of the rules): **95.9 % accuracy on held-out attack runs the
+model never saw** (439 sessions, 149 source IPs; rule engine 56.7 %); 98.2 % in 5-fold CV grouped by
+attacker IP (macro F1 0.935); about 3 ms per session. See `docs/MODEL_CARD.md`.
 
 ## Quick start
 

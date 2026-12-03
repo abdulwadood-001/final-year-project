@@ -1,5 +1,5 @@
 {
- "version": "20261129-2041",
+ "version": "20261203-1701",
  "features": [
   "duration_s",
   "events_total",
@@ -41,6 +41,24 @@
   "std_gap_s",
   "ip_protocols_1h",
   "ip_sessions_1h",
+  "pin_attempts",
+  "snapshot_grabs",
+  "device_exploits",
+  "firmware_uploads",
+  "log_wipes",
+  "reading_writes",
+  "mqtt_retained",
+  "distinct_topics",
+  "http_writes",
+  "http_5xx",
+  "distinct_paths",
+  "ip_auth_2m",
+  "ip_commands_2m",
+  "ip_payload_2m",
+  "ip_control_2m",
+  "ip_http_2m",
+  "ip_rtsp_2m",
+  "ip_device_attacks_2m",
   "cmd_entropy",
   "proto_SSH",
   "proto_Telnet",
@@ -56,7 +74,7 @@
   "port_scan",
   "normal"
  ],
- "anomaly_threshold": 0.7672,
+ "anomaly_threshold": 0.6344,
  "anomaly_features_idx": [
   0,
   1,
@@ -103,7 +121,25 @@
   42,
   43,
   44,
-  45
+  45,
+  46,
+  47,
+  48,
+  49,
+  50,
+  51,
+  52,
+  53,
+  54,
+  55,
+  56,
+  57,
+  58,
+  59,
+  60,
+  61,
+  62,
+  63
  ],
  "params": {
   "n_estimators": 200,
@@ -117,374 +153,371 @@
   "random_state": 42
  },
  "evaluation": {
-  "version": "20261129-2041",
-  "trained_at": "2026-11-29T20:41:17+00:00",
-  "sessions_total": 1797,
-  "sessions_labelled": 1710,
+  "version": "20261203-1701",
+  "trained_at": "2026-12-03T17:01:25+00:00",
+  "sessions_total": 5086,
+  "sessions_labelled": 1871,
   "hand_labelled": 0,
   "class_counts": {
-   "protocol_exploit": 61,
-   "brute_force": 812,
-   "port_scan": 562,
-   "malware_delivery": 141,
-   "botnet_c2": 96,
-   "normal": 38
+   "port_scan": 475,
+   "protocol_exploit": 240,
+   "brute_force": 669,
+   "malware_delivery": 131,
+   "botnet_c2": 320,
+   "normal": 36
   },
   "folds": 5,
   "cv": "StratifiedGroupKFold by source IP",
   "xgboost": {
-   "n": 1710,
-   "accuracy": 0.8789,
+   "n": 1871,
+   "accuracy": 0.9824,
    "per_class": {
     "malware_delivery": {
-     "precision": 0.4222,
-     "recall": 0.6738,
-     "f1": 0.5191,
-     "support": 141
+     "precision": 0.9847,
+     "recall": 0.9847,
+     "f1": 0.9847,
+     "support": 131
     },
     "botnet_c2": {
-     "precision": 0.9792,
-     "recall": 0.9792,
-     "f1": 0.9792,
-     "support": 96
+     "precision": 0.9968,
+     "recall": 0.9875,
+     "f1": 0.9922,
+     "support": 320
     },
     "protocol_exploit": {
-     "precision": 1.0,
-     "recall": 1.0,
-     "f1": 1.0,
-     "support": 61
+     "precision": 0.9755,
+     "recall": 0.9958,
+     "f1": 0.9856,
+     "support": 240
     },
     "brute_force": {
-     "precision": 0.9278,
-     "recall": 0.8387,
-     "f1": 0.881,
-     "support": 812
+     "precision": 0.997,
+     "recall": 1.0,
+     "f1": 0.9985,
+     "support": 669
     },
     "port_scan": {
-     "precision": 0.9786,
-     "recall": 0.9769,
-     "f1": 0.9777,
-     "support": 562
+     "precision": 0.9808,
+     "recall": 0.9684,
+     "f1": 0.9746,
+     "support": 475
     },
     "normal": {
-     "precision": 0.697,
-     "recall": 0.6053,
-     "f1": 0.6479,
-     "support": 38
+     "precision": 0.6579,
+     "recall": 0.6944,
+     "f1": 0.6757,
+     "support": 36
     }
    },
-   "macro_f1": 0.8342,
+   "macro_f1": 0.9352,
    "confusion": [
     [
-     95,
-     0,
-     0,
-     46,
-     0,
-     0
-    ],
-    [
-     0,
-     94,
-     0,
-     1,
-     1,
-     0
-    ],
-    [
-     0,
-     0,
-     61,
-     0,
-     0,
-     0
-    ],
-    [
-     130,
-     0,
-     0,
-     681,
-     0,
-     1
-    ],
-    [
+     129,
      0,
      2,
      0,
-     2,
-     549,
-     9
+     0,
+     0
     ],
     [
      0,
-     0,
-     0,
+     316,
      4,
-     11,
-     23
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     1,
+     239,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     0,
+     669,
+     0,
+     0
+    ],
+    [
+     1,
+     0,
+     0,
+     1,
+     460,
+     13
+    ],
+    [
+     1,
+     0,
+     0,
+     1,
+     9,
+     25
     ]
    ]
   },
   "xgboost_without_rule_features": {
-   "n": 1710,
-   "accuracy": 0.8789,
+   "n": 1871,
+   "accuracy": 0.9802,
    "per_class": {
     "malware_delivery": {
-     "precision": 0.4248,
-     "recall": 0.6809,
-     "f1": 0.5232,
-     "support": 141
+     "precision": 0.9922,
+     "recall": 0.9695,
+     "f1": 0.9807,
+     "support": 131
     },
     "botnet_c2": {
-     "precision": 0.9592,
-     "recall": 0.9792,
-     "f1": 0.9691,
-     "support": 96
+     "precision": 0.9905,
+     "recall": 0.9812,
+     "f1": 0.9859,
+     "support": 320
     },
     "protocol_exploit": {
-     "precision": 1.0,
-     "recall": 1.0,
-     "f1": 1.0,
-     "support": 61
+     "precision": 0.9676,
+     "recall": 0.9958,
+     "f1": 0.9815,
+     "support": 240
     },
     "brute_force": {
-     "precision": 0.9329,
-     "recall": 0.8387,
-     "f1": 0.8833,
-     "support": 812
+     "precision": 0.994,
+     "recall": 0.9985,
+     "f1": 0.9963,
+     "support": 669
     },
     "port_scan": {
-     "precision": 0.9768,
-     "recall": 0.9751,
-     "f1": 0.976,
-     "support": 562
+     "precision": 0.9809,
+     "recall": 0.9705,
+     "f1": 0.9757,
+     "support": 475
     },
     "normal": {
-     "precision": 0.6765,
-     "recall": 0.6053,
-     "f1": 0.6389,
-     "support": 38
+     "precision": 0.6757,
+     "recall": 0.6944,
+     "f1": 0.6849,
+     "support": 36
     }
    },
-   "macro_f1": 0.8317,
+   "macro_f1": 0.9342,
    "confusion": [
     [
-     96,
-     0,
-     0,
-     45,
-     0,
-     0
-    ],
-    [
-     0,
-     94,
-     0,
+     127,
      1,
-     1,
-     0
-    ],
-    [
-     0,
-     0,
-     61,
-     0,
-     0,
-     0
-    ],
-    [
-     130,
-     0,
-     0,
-     681,
-     0,
-     1
-    ],
-    [
-     0,
-     1,
-     0,
-     3,
-     548,
-     10
-    ],
-    [
-     0,
      3,
      0,
      0,
-     12,
-     23
+     0
+    ],
+    [
+     0,
+     314,
+     4,
+     2,
+     0,
+     0
+    ],
+    [
+     0,
+     1,
+     239,
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     1,
+     0,
+     668,
+     0,
+     0
+    ],
+    [
+     0,
+     0,
+     1,
+     1,
+     461,
+     12
+    ],
+    [
+     1,
+     0,
+     0,
+     1,
+     9,
+     25
     ]
    ]
   },
   "rule_baseline": {
-   "n": 1710,
-   "accuracy": 0.5433,
+   "n": 1871,
+   "accuracy": 0.6451,
    "per_class": {
     "malware_delivery": {
-     "precision": 1.0,
-     "recall": 0.3546,
-     "f1": 0.5236,
-     "support": 141
+     "precision": 0.6339,
+     "recall": 0.542,
+     "f1": 0.5844,
+     "support": 131
     },
     "botnet_c2": {
-     "precision": 0.8421,
-     "recall": 1.0,
-     "f1": 0.9143,
-     "support": 96
+     "precision": 0.7035,
+     "recall": 0.875,
+     "f1": 0.7799,
+     "support": 320
     },
     "protocol_exploit": {
-     "precision": 0.0844,
-     "recall": 0.9016,
-     "f1": 0.1543,
-     "support": 61
+     "precision": 0.41,
+     "recall": 0.5125,
+     "f1": 0.4556,
+     "support": 240
     },
     "brute_force": {
-     "precision": 0.7208,
-     "recall": 0.4483,
-     "f1": 0.5528,
-     "support": 812
+     "precision": 0.8134,
+     "recall": 0.5277,
+     "f1": 0.6401,
+     "support": 669
     },
     "port_scan": {
-     "precision": 0.9357,
-     "recall": 0.6477,
-     "f1": 0.7655,
-     "support": 562
+     "precision": 0.6061,
+     "recall": 0.8,
+     "f1": 0.6897,
+     "support": 475
     },
     "normal": {
      "precision": 0.0,
      "recall": 0.0,
      "f1": 0.0,
-     "support": 38
+     "support": 36
     }
    },
-   "macro_f1": 0.4851,
+   "macro_f1": 0.5249,
    "confusion": [
     [
-     50,
+     71,
      0,
-     91,
-     0,
-     0,
-     0
-    ],
-    [
-     0,
-     96,
-     0,
-     0,
-     0,
-     0
-    ],
-    [
-     0,
-     0,
-     55,
-     6,
-     0,
-     0
-    ],
-    [
-     0,
-     0,
-     433,
-     364,
-     15,
-     0
-    ],
-    [
-     0,
-     10,
-     57,
-     131,
-     364,
-     0
-    ],
-    [
-     0,
-     8,
      16,
-     4,
+     14,
+     30,
+     0
+    ],
+    [
+     0,
+     280,
+     0,
+     30,
      10,
+     0
+    ],
+    [
+     40,
+     43,
+     123,
+     15,
+     19,
+     0
+    ],
+    [
+     0,
+     71,
+     74,
+     353,
+     171,
+     0
+    ],
+    [
+     1,
+     1,
+     77,
+     16,
+     380,
+     0
+    ],
+    [
+     0,
+     3,
+     10,
+     6,
+     17,
      0
     ]
    ]
   },
   "isolation_forest": {
-   "threshold": 0.7672,
+   "threshold": 0.6344,
    "unseen_class_auc": {
-    "malware_delivery": 0.466,
-    "botnet_c2": 0.866,
-    "protocol_exploit": 0.929,
-    "brute_force": 0.566,
-    "port_scan": 0.807,
-    "normal": 0.736
+    "malware_delivery": 0.703,
+    "botnet_c2": 0.793,
+    "protocol_exploit": 0.794,
+    "brute_force": 0.503,
+    "port_scan": 0.736,
+    "normal": 0.556
    }
   },
   "forecaster": {
    "train_windows": 6000,
    "test_windows": 3684,
    "epochs": 60,
-   "train_seconds": 47.8,
+   "train_seconds": 51.0,
    "final_train_mse": 0.0092,
    "mae_events_per_hour": 46.54,
    "naive_last_hour_mae": 50.52,
-   "real_series": 3,
-   "real_windows": 441,
-   "real_mae": 4.14,
-   "real_naive_mae": 2.63
+   "real_series": 0
   },
-  "inference_latency_ms": 3.24,
-  "feature_extraction_ms_per_session": 0.023,
+  "inference_latency_ms": 2.65,
+  "feature_extraction_ms_per_session": 0.028,
   "top_features": [
    [
-    "distinct_cmds",
-    65.31
-   ],
-   [
-    "commands",
-    48.89
-   ],
-   [
-    "cmd_entropy",
-    40.81
-   ],
-   [
-    "exec_attempts",
-    25.01
-   ],
-   [
-    "mqtt_control",
-    23.95
-   ],
-   [
-    "state_changes",
-    22.82
-   ],
-   [
-    "mqtt_publishes",
-    19.34
-   ],
-   [
-    "rtsp_requests",
-    18.77
-   ],
-   [
-    "proto_SSH",
-    12.86
-   ],
-   [
     "proto_RTSP",
-    12.59
+    63.49
    ],
    [
     "mean_cmd_len",
-    11.38
+    35.96
    ],
    [
-    "max_cmd_len",
-    10.41
+    "ip_payload_2m",
+    34.25
+   ],
+   [
+    "device_exploits",
+    30.75
+   ],
+   [
+    "rtsp_requests",
+    20.48
+   ],
+   [
+    "ip_rtsp_2m",
+    20.18
+   ],
+   [
+    "snapshot_grabs",
+    17.66
+   ],
+   [
+    "reading_writes",
+    17.64
+   ],
+   [
+    "ip_commands_2m",
+    17.36
+   ],
+   [
+    "ip_control_2m",
+    17.09
+   ],
+   [
+    "distinct_usernames",
+    15.36
+   ],
+   [
+    "mqtt_publishes",
+    14.91
    ]
   ]
  }

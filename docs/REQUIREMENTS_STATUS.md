@@ -22,7 +22,7 @@ Evidence: `docs/TEST_REPORT.md`, `docs/MODEL_CARD.md`, `docs/CHANGES_V10.md` and
 | FR-AD-08 | Done | tcpdump on the honeynet bridge; per-session .pcap download |
 | FR-AD-09 | Done – different technology | PostgreSQL 16 with psycopg2 instead of SQLAlchemy; full-text search and indexes |
 | FR-AD-10 | Done | /api/kpi and dashboard panel |
-| FR-AI-01 | Done | XGBoost classifier, 87.9 % accuracy |
+| FR-AI-01 | Done | XGBoost classifier, 95.9 % on held-out runs (98.2 % CV) |
 | FR-AI-02 | Done | 50+ features incl. timing, commands, payloads |
 | FR-AI-03 | Done | six classes with confidence |
 | FR-AI-04 | Change request | 5-fold CV > 85 % met; trained on own labelled lab traffic – the Cowrie dataset is not labelled for these classes |

@@ -1,0 +1,200 @@
+{
+ "model_version": "20261203-1701",
+ "file": "holdout_3dec.jsonl",
+ "sessions": 439,
+ "ips": 149,
+ "classes": {
+  "protocol_exploit": 60,
+  "brute_force": 173,
+  "botnet_c2": 80,
+  "malware_delivery": 31,
+  "port_scan": 87,
+  "normal": 8
+ },
+ "xgboost": {
+  "n": 439,
+  "accuracy": 0.959,
+  "per_class": {
+   "malware_delivery": {
+    "precision": 0.9375,
+    "recall": 0.9677,
+    "f1": 0.9524,
+    "support": 31
+   },
+   "botnet_c2": {
+    "precision": 0.9412,
+    "recall": 1.0,
+    "f1": 0.9697,
+    "support": 80
+   },
+   "protocol_exploit": {
+    "precision": 0.9831,
+    "recall": 0.9667,
+    "f1": 0.9748,
+    "support": 60
+   },
+   "brute_force": {
+    "precision": 1.0,
+    "recall": 0.9827,
+    "f1": 0.9913,
+    "support": 173
+   },
+   "port_scan": {
+    "precision": 0.9205,
+    "recall": 0.931,
+    "f1": 0.9257,
+    "support": 87
+   },
+   "normal": {
+    "precision": 0.4,
+    "recall": 0.25,
+    "f1": 0.3077,
+    "support": 8
+   }
+  },
+  "macro_f1": 0.8536,
+  "confusion": [
+   [
+    30,
+    0,
+    0,
+    0,
+    1,
+    0
+   ],
+   [
+    0,
+    80,
+    0,
+    0,
+    0,
+    0
+   ],
+   [
+    1,
+    1,
+    58,
+    0,
+    0,
+    0
+   ],
+   [
+    1,
+    1,
+    1,
+    170,
+    0,
+    0
+   ],
+   [
+    0,
+    3,
+    0,
+    0,
+    81,
+    3
+   ],
+   [
+    0,
+    0,
+    0,
+    0,
+    6,
+    2
+   ]
+  ]
+ },
+ "rule_baseline": {
+  "n": 439,
+  "accuracy": 0.5672,
+  "per_class": {
+   "malware_delivery": {
+    "precision": 0.5484,
+    "recall": 0.5484,
+    "f1": 0.5484,
+    "support": 31
+   },
+   "botnet_c2": {
+    "precision": 0.7216,
+    "recall": 0.875,
+    "f1": 0.791,
+    "support": 80
+   },
+   "protocol_exploit": {
+    "precision": 0.377,
+    "recall": 0.3833,
+    "f1": 0.3802,
+    "support": 60
+   },
+   "brute_force": {
+    "precision": 0.8675,
+    "recall": 0.4162,
+    "f1": 0.5625,
+    "support": 173
+   },
+   "port_scan": {
+    "precision": 0.4012,
+    "recall": 0.7701,
+    "f1": 0.5276,
+    "support": 87
+   },
+   "normal": {
+    "precision": 0.0,
+    "recall": 0.0,
+    "f1": 0.0,
+    "support": 8
+   }
+  },
+  "macro_f1": 0.4683,
+  "confusion": [
+   [
+    17,
+    0,
+    2,
+    2,
+    10,
+    0
+   ],
+   [
+    0,
+    70,
+    0,
+    5,
+    5,
+    0
+   ],
+   [
+    12,
+    13,
+    23,
+    1,
+    11,
+    0
+   ],
+   [
+    2,
+    13,
+    15,
+    72,
+    71,
+    0
+   ],
+   [
+    0,
+    1,
+    16,
+    3,
+    67,
+    0
+   ],
+   [
+    0,
+    0,
+    5,
+    0,
+    3,
+    0
+   ]
+  ]
+ }
+}
