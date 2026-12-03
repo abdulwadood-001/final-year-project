@@ -32,6 +32,17 @@ types:
   MULTI_PROTOCOL_ATTACK:    { enabled: true,  min_severity: CRITICAL }
   VIDEO_STREAM_ACCESS:      { enabled: true,  min_severity: MEDIUM }
   DENIAL_OF_VIEW:           { enabled: true,  min_severity: HIGH }
+  # device-specific attacks
+  CAMERA_AUTH_BYPASS:       { enabled: true,  min_severity: HIGH }
+  CAMERA_CMD_INJECTION:     { enabled: true,  min_severity: HIGH }
+  FIRMWARE_TAMPERING:       { enabled: true,  min_severity: HIGH }
+  CAMERA_SNAPSHOT_THEFT:    { enabled: true,  min_severity: HIGH }      # >= 30 images / 10 min
+  LOCK_PIN_BRUTE:           { enabled: true,  min_severity: HIGH }
+  UNLOCK_REPLAY:            { enabled: true,  min_severity: HIGH }
+  LOCK_LOG_TAMPERING:       { enabled: true,  min_severity: HIGH }
+  SENSOR_SPOOFING:          { enabled: true,  min_severity: HIGH }
+  ALARM_SUPPRESSION:        { enabled: true,  min_severity: HIGH }
+  SENSOR_FLOOD:             { enabled: true,  min_severity: HIGH }
   ML_ANOMALY:               { enabled: true,  min_severity: HIGH }      # Module 8: Isolation Forest novelty >= 0.9
 
 # Per protocol / per device overrides (FR-AL-03). They apply to every attack type and

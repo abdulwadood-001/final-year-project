@@ -18,6 +18,10 @@ Weak-label mapping (docs/MILESTONE_60.md §5, scope M8-FE-1 six classes):
     protocol_exploit  ← also POST_EXPLOITATION (abuse of a service after entry)
     brute_force       ← also VIDEO_STREAM_ACCESS (stream opened with a default password)
     port_scan         ← also MULTI_PROTOCOL_ATTACK, ICS_PROCESS_MONITORING (looking around)
+    device-specific   ← FIRMWARE_TAMPERING → malware_delivery; CAMERA_AUTH_BYPASS,
+                        CAMERA_CMD_INJECTION, LOCK_LOG_TAMPERING → protocol_exploit;
+                        UNLOCK_REPLAY, SENSOR_SPOOFING, ALARM_SUPPRESSION, SENSOR_FLOOD → botnet_c2
+                        (control of the device); LOCK_PIN_BRUTE, CAMERA_SNAPSHOT_THEFT → brute_force
     normal            ← no detection touches the session
 (v0.7 left those four types out, so such sessions were labelled "normal".)
 When several apply, the most severe class (top of the list) wins.
@@ -45,6 +49,11 @@ TYPE_TO_CLASS = {
     "RECONNAISSANCE": "port_scan", "WEB_SCAN": "port_scan", "RTSP_ROUTE_ENUM": "port_scan",
     "POST_EXPLOITATION": "protocol_exploit", "VIDEO_STREAM_ACCESS": "brute_force",
     "MULTI_PROTOCOL_ATTACK": "port_scan", "ICS_PROCESS_MONITORING": "port_scan",
+    # device-specific attacks
+    "CAMERA_AUTH_BYPASS": "protocol_exploit", "CAMERA_CMD_INJECTION": "protocol_exploit",
+    "FIRMWARE_TAMPERING": "malware_delivery", "CAMERA_SNAPSHOT_THEFT": "brute_force",
+    "LOCK_PIN_BRUTE": "brute_force", "UNLOCK_REPLAY": "botnet_c2", "LOCK_LOG_TAMPERING": "protocol_exploit",
+    "SENSOR_SPOOFING": "botnet_c2", "ALARM_SUPPRESSION": "botnet_c2", "SENSOR_FLOOD": "botnet_c2",
 }
 
 # features that the detection rules look at directly. The evaluation also trains WITHOUT

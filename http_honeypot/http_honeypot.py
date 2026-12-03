@@ -15,6 +15,7 @@ import os
 import sys
 import html
 import json
+import re
 import random
 import time
 import base64
@@ -37,6 +38,7 @@ from common.guard import wait_for_firewall
 from common import integrity
 from common.creds import is_weak
 from common import capture
+from common.fakeshell import FakeShell
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | http | %(message)s")
 log = logging.getLogger("http")
@@ -304,6 +306,13 @@ async def cctv_upgrade(request: Request):
     request.state.hs.event("file_upload", payload=f"firmware upload {fname or ''} {len(data)} bytes",
                            sha256=hashlib.sha256(data).hexdigest(), size=len(data),
                            path="/upgrade", filename=fname)
+    # FIRMWARE_TAMPERING: a firmware image pushed to the camera. Real Dahua images start with
+    # "DH" + a header; anything that is an ELF or a shell script is a backdoored image.
+    kind = ("elf" if data[:4] == b"\x7fELF" else "script" if data[:2] == b"#!" or b"/bin/sh" in data[:4096]
+            else "vendor-image" if data[:2] == b"DH" else "unknown")
+    request.state.hs.event("firmware_upload", payload=f"{fname or 'firmware.bin'} ({len(data)} bytes, {kind})",
+                           filename=fname, size=len(data), kind=kind,
+                           sha256=hashlib.sha256(data).hexdigest())
     capture.store(request.state.hs, data, "http_upload", filename=fname or "firmware.bin")
     request.state.captured = True
     return HTMLResponse("<html><body>Upgrade failed: invalid image header (0x0005)</body></html>",
@@ -365,7 +374,89 @@ async def cctv_snapshot(request: Request):
     if not (request.state.basic_ok or _cctv_user(request)):
         return Response("401 Unauthorized", status_code=401,
                         headers={"WWW-Authenticate": 'Basic realm="Login to 6C02E1A4B9F3"'})
+    request.state.hs.event("snapshot_access", payload=str(request.url.path), channel=request.query_params.get("channel", "1"))
     return Response(JPEG_1PX, media_type="image/jpeg")
+
+
+# ── CVE-2017-7921: Hikvision authentication bypass ─────────────────────────────
+# Firmware of that era accepted any request carrying ?auth=<base64 "admin:11"> as the
+# admin, so attackers fetch the config file (it holds the user passwords) without logging in.
+BYPASS_PATHS = ("/System/configurationFile", "/Security/users", "/onvif-http/snapshot")
+FAKE_CONFIG = hashlib.sha256(b"IPC-HFW2431S config").digest() * 512      # looks like AES-ECB data
+
+
+def _bypass(request):
+    """True (and logged) when this request uses the ?auth= backdoor."""
+    if "auth" not in request.query_params:
+        return False
+    request.state.hs.event("camera_auth_bypass", payload=f"{request.url.path}?auth={request.query_params['auth'][:40]}",
+                           cve="CVE-2017-7921", path=request.url.path)
+    return True
+
+
+@cctv.get("/System/configurationFile")
+async def cctv_config_file(request: Request):
+    if not _bypass(request):
+        return Response("401 Unauthorized", status_code=401)
+    return Response(FAKE_CONFIG, media_type="application/binary",
+                    headers={"Content-Disposition": 'attachment; filename="configurationFile"'})
+
+
+@cctv.get("/Security/users")
+async def cctv_users(request: Request):
+    if not _bypass(request):
+        return Response("401 Unauthorized", status_code=401)
+    return Response('<?xml version="1.0" encoding="UTF-8"?><UserList version="1.0">'
+                    '<User><id>1</id><userName>admin</userName><priority>high</priority>'
+                    '<userLevel>Administrator</userLevel></User>'
+                    '<User><id>2</id><userName>operator</userName><priority>normal</priority>'
+                    '<userLevel>Operator</userLevel></User></UserList>', media_type="application/xml")
+
+
+@cctv.get("/onvif-http/snapshot")
+async def cctv_onvif_snapshot(request: Request):
+    if not _bypass(request):
+        return Response("401 Unauthorized", status_code=401)
+    request.state.hs.event("snapshot_access", payload=str(request.url.path), channel="1", via="auth-bypass")
+    return Response(JPEG_1PX, media_type="image/jpeg")
+
+
+# ── CVE-2021-36260: Hikvision command injection ────────────────────────────────
+# PUT /SDK/webLanguage with <language>$(cmd)</language> runs cmd as root on unpatched
+# cameras. Here the command goes to the fake shell (never to a real one); output that the
+# exploit redirects into the web root (>webLib/x) can be fetched afterwards, as on a device.
+INJECT_RE = re.compile(r"\$\(([^)]{1,1000})\)|`([^`]{1,1000})`")
+INJECT_OUT = {}             # (ip, file name) -> output
+_CCTV_SHELLS = {}           # ip -> FakeShell, so one attacker keeps one filesystem
+
+
+@cctv.put("/SDK/webLanguage")
+async def cctv_weblanguage(request: Request):
+    try:
+        raw = await request.body()
+    except Exception:
+        raw = getattr(request, "_body", b"")
+    body = (raw or b"").decode("utf-8", "replace")
+    cmds = [a or b for a, b in INJECT_RE.findall(body)]
+    ip = _ip(request)
+    for cmd in cmds[:5]:
+        target = None
+        m = re.search(r">\s*(?:webLib/|/home/webLib/doc/)?([\w.\-]{1,40})\s*$", cmd)
+        if m:
+            target, cmd = m.group(1), cmd[:m.start()].strip()
+        request.state.hs.event("camera_cmd_injection", payload=cmd[:500], command=cmd[:500],
+                               cve="CVE-2021-36260", output_file=target)
+        if len(_CCTV_SHELLS) > 500:
+            _CCTV_SHELLS.clear()
+        sh = _CCTV_SHELLS.setdefault(ip, FakeShell("cctv", session=request.state.hs))
+        sh.session = request.state.hs
+        out, _ = sh.run(cmd)
+        if target:
+            if len(INJECT_OUT) > 2000:
+                INJECT_OUT.clear()
+            INJECT_OUT[(ip, target)] = (out or "") + "\n"
+    # unpatched firmware answers 500 after running the command – exploits check for it
+    return Response("", status_code=500 if cmds else 200)
 
 
 @cctv.get("/ISAPI/System/deviceInfo")
@@ -382,7 +473,10 @@ async def cctv_devinfo(request: Request):
 
 
 @cctv.api_route("/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS", "PATCH"])
-async def cctv_any(path: str):
+async def cctv_any(path: str, request: Request):
+    out = INJECT_OUT.get((_ip(request), path.rsplit("/", 1)[-1]))
+    if out is not None and request.method == "GET":
+        return Response(out, media_type="text/plain")
     return not_found(CCTV_SERVER)
 
 
@@ -404,7 +498,7 @@ def _lock_token_ok(request):
 async def lock_root():
     st = STATE.get("smartlock")
     return {"device": st["model"], "vendor": st["vendor"], "fw": st["firmware"], "api": "/api/v1",
-            "endpoints": ["/api/v1/auth", "/api/v1/status", "/api/v1/lock"]}
+            "endpoints": ["/api/v1/auth", "/api/v1/status", "/api/v1/lock", "/api/v1/keypad", "/api/v1/logs"]}
 
 
 @lock.post("/api/v1/auth")
@@ -445,12 +539,64 @@ async def lock_cmd(request: Request):
     except Exception:
         data = {}
     action = str(data.get("action", request.query_params.get("action", "")))
+    pin = data.get("pin", request.query_params.get("pin"))
+    if pin is not None and not _pin_ok(request, pin, "rest"):
+        return JSONResponse({"error": "wrong_pin"}, status_code=403)
     new = STATE.lock_action(action, actor=f"http:{_ip(request)}")
     if not new:
         return JSONResponse({"error": "invalid action", "allowed": ["lock", "unlock"]}, status_code=400)
     request.state.hs.event("state_change", payload=f"lock_state={new}", device_field="lock_state",
                            value=new, via="rest")
     return {"result": "ok", "lock_state": new}
+
+
+def _pin_ok(request, pin, via):
+    """Keypad PIN check; every guess is an event, so PIN brute force is visible."""
+    pin = str(pin)[:16]
+    ok = pin == STATE.field("smartlock", "pin")
+    request.state.hs.event("pin_attempt", payload=pin, pin=pin, success=ok, via=via)
+    return ok
+
+
+async def _json_or_form(request):
+    try:
+        return await request.json()
+    except Exception:
+        try:
+            return dict(await request.form())
+        except Exception:
+            return {}
+
+
+@lock.post("/api/v1/keypad")
+async def lock_keypad(request: Request):
+    """The keypad bridge: unlocks with the PIN alone, no API token (the SL-200's weak spot)."""
+    data = await _json_or_form(request)
+    pin = data.get("pin", request.query_params.get("pin", "")) if isinstance(data, dict) else ""
+    if not _pin_ok(request, pin, "keypad"):
+        await asyncio.sleep(random.uniform(0.1, 0.4))
+        return JSONResponse({"error": "wrong_pin"}, status_code=403)
+    new = STATE.lock_action("unlock", actor=f"keypad:{_ip(request)}")
+    request.state.hs.event("state_change", payload=f"lock_state={new}", device_field="lock_state",
+                           value=new, via="keypad")
+    return {"result": "ok", "lock_state": new}
+
+
+@lock.get("/api/v1/logs")
+async def lock_logs(request: Request):
+    if not _lock_token_ok(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    return {"entries": STATE.changes("smartlock", 50)}
+
+
+@lock.delete("/api/v1/logs")
+async def lock_logs_clear(request: Request):
+    if not _lock_token_ok(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    n = len(STATE.changes("smartlock"))
+    STATE.clear_changes("smartlock")
+    request.state.hs.event("log_tamper", payload=f"DELETE /api/v1/logs ({n} entries)", entries=n, via="rest")
+    return {"result": "ok", "cleared": n}
 
 
 @lock.api_route("/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS", "PATCH"])
@@ -493,6 +639,8 @@ td,th{{border:1px solid #999;padding:4px 10px;background:#fff}}h3{{background:#0
 Temp <input name="temp_threshold" value="{s['temp_threshold']}" size="4">
 Pressure <input name="pressure_threshold" value="{s['pressure_threshold']}" size="4">
 Interval <input name="interval" value="{s['interval']}" size="3"> s
+Alarms <select name="alarm_enabled"><option{' selected' if s.get('alarm_enabled', 'on') == 'on' else ''}>on</option>
+<option{' selected' if s.get('alarm_enabled', 'on') != 'on' else ''}>off</option></select>
 <input type="submit" value="Apply"></form><br><b>History</b>
 <table><tr><th>Time (UTC)</th><th>Temp</th><th>Pressure</th><th>Humidity</th></tr>{hist}</table>
 <p>Firmware {s['firmware']} &middot; PLC link {s['plc_link']} &middot; Modbus/TCP :502</p></body></html>"""
@@ -519,6 +667,21 @@ async def sensor_config(request: Request):
     if changed:
         request.state.hs.event("state_change", payload=json.dumps(changed), via="hmi", **changed)
     return RedirectResponse("/", status_code=302)
+
+
+@sensor.api_route("/api/readings", methods=["POST", "PUT"])
+async def sensor_readings_write(request: Request):
+    """Calibration override: the HMI accepts readings pushed to it, so an attacker can feed
+    the operator false values (ICS T0856 Spoof Reporting Message)."""
+    if not request.state.basic_ok:
+        return _need_auth()
+    data = await _json_or_form(request)
+    fake = {k: str(v)[:32] for k, v in (data if isinstance(data, dict) else {}).items()
+            if k in ("temperature", "pressure", "humidity", "alarm")}
+    if fake:
+        request.state.hs.event("sensor_spoof", payload=json.dumps(fake), via="hmi", **fake)
+        return {"result": "ok", "applied": fake}
+    return JSONResponse({"error": "no readings"}, status_code=400)
 
 
 @sensor.api_route("/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS", "PATCH"])

@@ -80,7 +80,8 @@ Full detail, per-class table and confusion matrix: `docs/MODEL_CARD.md`.
 | XGBoost without the rules' features | 87.9 % | 0.832 |
 | Rule engine on the same sessions | 54.3 % | 0.485 |
 
-Classifier latency 1.8 ms per session (target < 100 ms). LSTM forecaster: MAE 46.5 vs 50.5
+Classifier latency 3.1 ms per session in a batch, 6.6 ms for a single session through the ML API
+(re-measured 3 December 2026; target < 100 ms). LSTM forecaster: MAE 46.5 vs 50.5
 events/h for "same as last hour" on held-out synthetic series; on the only three real lab
 series it is worse (4.1 vs 2.6) – too little real data yet (scope LI-6).
 
@@ -132,6 +133,27 @@ two test containers exchange paced traffic for 45 s:
 | TCP stream, 1400-byte writes, 100.0 Mbit/s | 562.5 MB | 516 907 packets (605 MB file) | **0** |
 | UDP 512-byte packets, 100.0 Mbit/s (≈ 24 400 packets/s) | 1 098 608 packets | 1 098 608 packets (626 MB file) | **0** |
 
+
+## 4a. Device-specific attacks (3 December 2026, clean rebuild)
+
+All images were rebuilt after Docker lost its data; the database started empty. The simulator ran
+all 21 scenarios (`-s all -s devices`) inside the honeynet.
+
+* **All 10 device detections raised** with device, severity and MITRE tags: CAMERA_AUTH_BYPASS,
+  CAMERA_CMD_INJECTION, FIRMWARE_TAMPERING (CRITICAL), CAMERA_SNAPSHOT_THEFT (MEDIUM, 13 images),
+  LOCK_PIN_BRUTE (CRITICAL, PIN found), UNLOCK_REPLAY (repeated and retained unlock),
+  LOCK_LOG_TAMPERING (SSH and REST), SENSOR_SPOOFING, ALARM_SUPPRESSION (CRITICAL: alarms off,
+  thresholds 999 °C / 5000 kPa), SENSOR_FLOOD (160 messages). 28 detection types in one run.
+* The camera returned `uid=0(root)` for the injected `id`, the CVE-2017-7921 backdoor gave out the
+  user list and the 16 KB configuration file, and PIN 1234 opened the lock – the emulation answers
+  like the real devices.
+* **AI on this run, against the simulator's ground truth:** 37 of 47 sessions correct (78.7 %),
+  rule labels 13 of 47 (27.7 %). The model was trained before the device attacks existed.
+* Dashboard API after sign-in: all 10 device types on the Detections page, their techniques on the
+  MITRE page. `tests/stack_check.sh`: **76 of 76 passed**. `pytest`: **177 passed, 1 skipped**.
+* Found on the way: the camera injection handler lost the request body behind the logging
+  middleware (fixed, regression test added); a late-finishing image build had packaged older code
+  (the engine had no device rules) – rebuilt and re-checked.
 
 ## 7. Reliability
 

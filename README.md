@@ -35,6 +35,24 @@ React SOC dashboard behind HTTPS and a session login, in an isolated, hardened D
 | Smart lock (SL-200) | SSH 2222, HTTP REST 8081, MQTT 1883 | Dropbear-style shell with `lockctl`; token REST API; `lock/cmd` topic. Unlocking on one protocol is visible on all |
 | Industrial sensor (ISN-4000) | Telnet 2323, MQTT 1883, HTTP HMI 8082 | BusyBox shell with `sensorctl`; live telemetry with Gaussian noise; writable alarm thresholds |
 
+### Device-specific attacks
+
+Each device can be attacked the way the real product is attacked, and each attack has its own
+detection rule, MITRE tags, alert setting and simulator scenario (`-s devices` runs all ten).
+
+| Device | Attack | How the honeypot reacts | Detection |
+|---|---|---|---|
+| Camera | Auth bypass, CVE-2017-7921 (`?auth=YWRtaW46MTEK`) | returns the user list, the config file and snapshots without a login | CAMERA_AUTH_BYPASS (CRITICAL when config or users are taken) |
+| Camera | Command injection, CVE-2021-36260 (`PUT /SDK/webLanguage`, `$(cmd)`) | runs the command in the fake BusyBox shell, answers 500 like unpatched firmware, output redirected to `webLib/x` can be fetched | CAMERA_CMD_INJECTION (CRITICAL) |
+| Camera | Firmware tampering (`/upgrade`) | stores the image; an ELF or a shell script instead of a vendor image is flagged | FIRMWARE_TAMPERING (CRITICAL for ELF/script) |
+| Camera | Snapshot theft (`snapshot.cgi`, ONVIF) | serves the current frame and counts the grabs | CAMERA_SNAPSHOT_THEFT (5+/10 min MEDIUM, 30+ HIGH) |
+| Smart lock | PIN brute force (REST keypad, MQTT `unlock:<pin>`, `lockctl unlock <pin>`) | 4-digit PIN; wrong PINs refused, the right one really unlocks | LOCK_PIN_BRUTE (HIGH, CRITICAL once a PIN works) |
+| Smart lock | Unlock replay (retained / Last-Will `unlock`, repeated unlocks) | the lock opens again on every replay | UNLOCK_REPLAY |
+| Smart lock | Access-log tampering (`DELETE /api/v1/logs`, `lockctl log clear`, `rm /var/log/lock.log`) | the access log is really emptied | LOCK_LOG_TAMPERING |
+| Sensor | Reading spoofing (MQTT `sensor/temperature`, `POST /api/readings`) | the HMI shows the fake values | SENSOR_SPOOFING |
+| Sensor | Alarm suppression (`alarm_enabled=off`, thresholds 999 / -50) | the alarm really stops being raised | ALARM_SUPPRESSION (CRITICAL) |
+| Sensor | Telemetry flood (100+ publishes to `sensor/#` in 5 min) | broker keeps accepting | SENSOR_FLOOD (CRITICAL at 1000+) |
+
 The shell runs `sh -c`, scripts, pipes and redirects; `wget`/`curl`/`tftp` URLs are recorded
 but **never fetched**; dropped and uploaded files are quarantined, hashed and scanned,
 **never executed**. `reboot` really takes the device away for 45 s on every protocol.
@@ -43,7 +61,7 @@ but **never fetched**; dropped and uploaded files are quarantined, hashed and sc
 
 Every interaction is one row in `events`. Every 30 s the intelligence engine:
 1. scans new samples with **YARA** and **ClamAV**;
-2. runs 17 time-windowed **detection rules** tagged with MITRE ATT&CK (Enterprise + ICS);
+2. runs 27 time-windowed **detection rules** (17 general + 10 device-specific) tagged with MITRE ATT&CK (Enterprise + ICS);
 3. **classifies** every finished session with XGBoost (6 classes) and scores its **novelty**
    (Isolation Forest) – unusual sessions raise `ML_ANOMALY`;
 4. correlates attackers across protocols: GeoIP, **GreyNoise** reputation, credential-reuse
@@ -56,7 +74,7 @@ Every interaction is one row in `events`. Every 30 s the intelligence engine:
    de-duplication and escalation.
 
 **AI results** (5-fold CV grouped by attacker IP, labels independent of the rules): accuracy
-87.9 %, macro F1 0.834 vs 54.3 % for the rule engine; 1.8 ms per session. See `docs/MODEL_CARD.md`.
+87.9 %, macro F1 0.834 vs 54.3 % for the rule engine; about 3 ms per session. See `docs/MODEL_CARD.md`.
 
 ## Quick start
 

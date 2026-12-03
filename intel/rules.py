@@ -286,6 +286,144 @@ def stream_access():
                  proto or "RTSP", "cctv", sid) for ip, sid, url, proto in rows]
 
 
+# ── device-specific attacks ────────────────────────────────────────────────────
+SNAPSHOT_THRESHOLD = 5          # still images in 10 min
+PIN_THRESHOLD = 5               # wrong PINs in 10 min
+FLOOD_THRESHOLD = 100           # publishes to sensor topics in 5 min
+LOG_WIPE_RE = re.compile(r"(\brm\b|\btruncate\b|\bshred\b|^\s*>|[;&|]\s*>|\becho\b[^|]*>|\bcat\s+/dev/null\s*>)"
+                         r"[^;|&]*(/var/log|lock\.log|messages)", re.I)
+READING_TOPIC_RE = r"^sensor/(temperature|pressure|humidity|alarm)$"
+SETTING_RE = re.compile(r'"?(temp_threshold|pressure_threshold|alarm_enabled)"?\s*[:=]\s*"?([^",}\s]+)')
+
+
+def camera_attacks():
+    """CCTV: CVE-2017-7921 auth bypass, CVE-2021-36260 command injection, firmware
+    tampering and snapshot harvesting."""
+    out = []
+    for ip, sid, paths, n in fetchall("""
+            SELECT ip, session_id, string_agg(DISTINCT raw->>'path', ', '), COUNT(*) FROM events
+            WHERE event_type='camera_auth_bypass' AND ts > NOW() - INTERVAL '15 minutes'
+            GROUP BY ip, session_id"""):
+        stolen = "configurationFile" in (paths or "") or "/Security/users" in (paths or "")
+        out.append(_det(ip, "CAMERA_AUTH_BYPASS", "CRITICAL" if stolen else "HIGH",
+                        f"Hikvision auth bypass (CVE-2017-7921) used {n}x on {paths}"
+                        + (" — camera config with user passwords downloaded" if stolen else ""),
+                        "HTTP", "cctv", sid))
+    for ip, sid, cmds, n in fetchall("""
+            SELECT ip, session_id, string_agg(payload, ' ; ' ORDER BY ts), COUNT(*) FROM events
+            WHERE event_type='camera_cmd_injection' AND ts > NOW() - INTERVAL '15 minutes'
+            GROUP BY ip, session_id"""):
+        out.append(_det(ip, "CAMERA_CMD_INJECTION", "CRITICAL",
+                        f"Command injection via /SDK/webLanguage (CVE-2021-36260), {n} command(s): {(cmds or '')[:150]}",
+                        "HTTP", "cctv", sid))
+    for ip, sid, files, kinds in fetchall("""
+            SELECT ip, session_id, string_agg(DISTINCT payload, '; '), string_agg(DISTINCT raw->>'kind', ',')
+            FROM events WHERE event_type='firmware_upload' AND ts > NOW() - INTERVAL '15 minutes'
+            GROUP BY ip, session_id"""):
+        bad = any(k in (kinds or "") for k in ("elf", "script"))
+        out.append(_det(ip, "FIRMWARE_TAMPERING", "CRITICAL" if bad else "HIGH",
+                        f"Firmware image pushed to the camera: {(files or '')[:150]}"
+                        + (" — not a vendor image (backdoored firmware)" if bad else ""),
+                        "HTTP", "cctv", sid))
+    for ip, n, via in fetchall("""
+            SELECT ip, COUNT(*), string_agg(DISTINCT coalesce(raw->>'via', 'login'), ',') FROM events
+            WHERE event_type='snapshot_access' AND ts > NOW() - INTERVAL '10 minutes'
+            GROUP BY ip HAVING COUNT(*) >= %s""", (SNAPSHOT_THRESHOLD,)):
+        out.append(_det(ip, "CAMERA_SNAPSHOT_THEFT", "HIGH" if n >= 30 else "MEDIUM",
+                        f"{n} still images taken from the camera in 10 min (via {via})", "HTTP", "cctv"))
+    return out
+
+
+def lock_attacks():
+    """Smart lock: keypad PIN brute force, replayed / retained unlock commands, wiping the
+    access log."""
+    out = []
+    for ip, fails, ok, protos, pins in fetchall("""
+            SELECT ip, COUNT(*) FILTER (WHERE success IS NOT TRUE), COUNT(*) FILTER (WHERE success),
+                   string_agg(DISTINCT protocol, ','), COUNT(DISTINCT payload) FROM events
+            WHERE event_type='pin_attempt' AND ts > NOW() - INTERVAL '10 minutes'
+            GROUP BY ip HAVING COUNT(*) FILTER (WHERE success IS NOT TRUE) >= %s""", (PIN_THRESHOLD,)):
+        out.append(_det(ip, "LOCK_PIN_BRUTE", "CRITICAL" if ok else "HIGH",
+                        f"{fails} wrong keypad PINs ({pins} different) in 10 min over {protos}"
+                        + (" — the PIN was found and the door opened" if ok else ""),
+                        protos.split(",")[0], "smartlock"))
+    for ip, sid, topic, via in fetchall(r"""
+            SELECT ip, session_id, raw->>'topic', coalesce(raw->>'via', 'mqtt') FROM events
+            WHERE event_type='mqtt_publish' AND raw->>'topic' IN ('lock/cmd', 'lock/set')
+              AND payload ~* '(unlock|open|"action"\s*:\s*"(unlock|open)")'
+              AND (raw->>'retain' = 'true' OR raw->>'via' = 'mqtt-will')
+              AND ts > NOW() - INTERVAL '15 minutes'"""):
+        how = "Last-Will message" if via == "mqtt-will" else "retained message"
+        out.append(_det(ip, "UNLOCK_REPLAY", "HIGH",
+                        f"Unlock planted as an MQTT {how} on {topic}: it fires again on every reconnect",
+                        "MQTT", "smartlock", sid))
+    for ip, n, protos in fetchall("""
+            SELECT ip, COUNT(*), string_agg(DISTINCT protocol, ',') FROM events
+            WHERE event_type='state_change' AND device='smartlock' AND payload LIKE '%%unlocked%%'
+              AND ts > NOW() - INTERVAL '10 minutes'
+            GROUP BY ip HAVING COUNT(*) >= 3"""):
+        out.append(_det(ip, "UNLOCK_REPLAY", "HIGH",
+                        f"Same unlock command repeated {n}x in 10 min ({protos}) – replayed command",
+                        protos.split(",")[0], "smartlock"))
+    for ip, sid, proto, what in fetchall("""
+            SELECT ip, session_id, protocol, string_agg(payload, '; ') FROM events
+            WHERE event_type='log_tamper' AND ts > NOW() - INTERVAL '15 minutes'
+            GROUP BY ip, session_id, protocol"""):
+        out.append(_det(ip, "LOCK_LOG_TAMPERING", "HIGH", f"Lock access log wiped: {(what or '')[:150]}",
+                        proto, "smartlock", sid))
+    for ip, sid, proto, dev, cmd in fetchall("""
+            SELECT ip, session_id, protocol, device, command FROM events
+            WHERE event_type='command' AND device IN ('smartlock', 'sensor')
+              AND ts > NOW() - INTERVAL '15 minutes'"""):
+        if cmd and LOG_WIPE_RE.search(cmd):
+            out.append(_det(ip, "LOCK_LOG_TAMPERING" if dev == "smartlock" else "POST_EXPLOITATION", "HIGH",
+                            f"Log files deleted on the {dev}: {cmd[:150]}", proto, dev, sid))
+    return out
+
+
+def sensor_attacks():
+    """Industrial sensor: spoofed readings, suppressed alarms, flooding the telemetry topics."""
+    out = []
+    for ip, n, topics in fetchall(f"""
+            SELECT ip, COUNT(*), string_agg(DISTINCT coalesce(raw->>'topic', 'HMI /api/readings'), ',') FROM events
+            WHERE ((event_type='mqtt_publish' AND raw->>'topic' ~ '{READING_TOPIC_RE}')
+                   OR event_type='sensor_spoof')
+              AND ts > NOW() - INTERVAL '15 minutes'
+            GROUP BY ip"""):
+        out.append(_det(ip, "SENSOR_SPOOFING", "HIGH",
+                        f"{n} fake sensor readings injected ({(topics or '')[:100]}) – operators see false values",
+                        "MQTT" if "sensor/" in (topics or "") else "HTTP", "sensor"))
+    for ip, proto, sid, changes in fetchall("""
+            SELECT ip, protocol, session_id, string_agg(payload, '; ') FROM events
+            WHERE event_type='state_change' AND device='sensor' AND ts > NOW() - INTERVAL '15 minutes'
+            GROUP BY ip, protocol, session_id"""):
+        why = []
+        for key, val in SETTING_RE.findall(changes or ""):
+            if key == "alarm_enabled" and val.lower() in ("off", "0", "false", "disabled"):
+                why.append("alarms switched off")
+                continue
+            try:
+                v = float(val)
+            except ValueError:
+                continue
+            if key == "temp_threshold" and (v >= 150 or v <= -40):
+                why.append(f"temperature alarm moved to {val} °C")
+            if key == "pressure_threshold" and (v >= 1000 or v <= 0):
+                why.append(f"pressure alarm moved to {val} kPa")
+        if why:
+            out.append(_det(ip, "ALARM_SUPPRESSION", "CRITICAL",
+                            "Safety alarms suppressed: " + ", ".join(dict.fromkeys(why)), proto, "sensor", sid))
+    for ip, n in fetchall("""
+            SELECT ip, COUNT(*) FROM events
+            WHERE event_type='mqtt_publish' AND raw->>'topic' LIKE 'sensor/%%'
+              AND ts > NOW() - INTERVAL '5 minutes'
+            GROUP BY ip HAVING COUNT(*) >= %s""", (FLOOD_THRESHOLD,)):
+        out.append(_det(ip, "SENSOR_FLOOD", "CRITICAL" if n >= 1000 else "HIGH",
+                        f"{n} messages flooded onto the sensor's MQTT topics in 5 min (denial of view)",
+                        "MQTT", "sensor"))
+    return out
+
+
 def multi_protocol():
     rows = fetchall("""
         SELECT ip, COUNT(DISTINCT protocol), string_agg(DISTINCT protocol, ','),
@@ -300,7 +438,7 @@ def multi_protocol():
 
 ALL_RULES = [brute_force, credential_compromise, credential_stuffing, reconnaissance,
              malware_delivery, malware_family, mirai_and_post_exploitation, mqtt_and_ics, protocol_exploit,
-             stream_access, multi_protocol]
+             stream_access, camera_attacks, lock_attacks, sensor_attacks, multi_protocol]
 
 
 def run_rules():

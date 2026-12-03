@@ -40,6 +40,21 @@ USRBIN_NAMES = ("awk basename clear crontab cut env expr find free head id killa
                 "xargs ftpget").split()
 
 PROFILES = {
+    # the camera has no SSH/Telnet login; this shell only runs commands an attacker injects
+    # through the web interface (CVE-2021-36260, /SDK/webLanguage)
+    "cctv": {
+        "hostname": "IPCamera",
+        "arch": "armv7l",
+        "kernel": "3.18.20",
+        "kernel_build": "#1 SMP PREEMPT Sat May 12 16:02:31 CST 2018",
+        "cpu": "ARMv7 Processor rev 5 (v7l)",
+        "mem_kb": 116632,
+        "ip": "192.168.1.64", "mac": "6C:02:E1:A4:B9:F3",
+        "busybox": "BusyBox v1.19.3 (2018-05-12 15:58:04 CST) multi-call binary.",
+        "procs": [("1", "root", "init"), ("188", "root", "/sbin/syslogd"),
+                  ("402", "root", "/home/davinci"), ("415", "root", "/home/process/daemon_fsp_app"),
+                  ("433", "root", "/bin/boa -c /etc/boa"), ("447", "root", "/bin/rtspd")],
+    },
     "smartlock": {
         "hostname": "smartlock",
         "arch": "armv7l",
@@ -970,9 +985,24 @@ class FakeShell:
             return self._not_found("lockctl"), False
         sub = a[0] if a else "status"
         if sub in ("lock", "unlock"):
+            if len(a) > 1:                              # lockctl unlock <pin>: the keypad check
+                ok = a[1] == self.state.field("smartlock", "pin")
+                self._log("pin_attempt", payload=a[1][:16], pin=a[1][:16], success=ok, via="lockctl")
+                if not ok:
+                    return "lockd: wrong PIN", False
             new = self.state.lock_action(sub, actor=f"ssh:{self.session.ip if self.session else 'local'}")
             self._log("state_change", payload=f"lock_state={new}", device_field="lock_state", value=new)
             return f"lockd: door {new}"
+        if sub == "log":
+            if len(a) > 1 and a[1] in ("clear", "purge", "reset", "-c"):
+                n = len(self.state.changes("smartlock"))
+                self.state.clear_changes("smartlock")
+                self.files["/var/log/lock.log"] = ""
+                self._log("log_tamper", payload=f"lockctl log {a[1]} ({n} entries)", entries=n, via="lockctl")
+                return f"lockd: access log cleared ({n} entries)"
+            rows = self.state.changes("smartlock", 20)
+            lines = [f"{c.get('ts', '')}  {c.get('actor', '')}  {c.get('fields', c)}" for c in rows]
+            return "\n".join(lines) or "lockd: access log empty"
         s = self.state.get("smartlock")
         return (f"state: {s['lock_state']}\ndoor: {s['door']}\nbattery: {s['battery']}%\n"
                 f"auto_lock: {s['auto_lock']}\nfirmware: {s['firmware']}")

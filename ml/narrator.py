@@ -160,6 +160,16 @@ ADVICE = {
     "POST_EXPLOITATION": "review what an intruder could see and segment IoT devices from other systems",
     "MULTI_PROTOCOL_ATTACK": "watch for the same source across services and block it at the perimeter",
     "ML_ANOMALY": "review this unusual session by hand: it does not match any known pattern",
+    "CAMERA_AUTH_BYPASS": "update the camera firmware (CVE-2017-7921 is fixed in current releases) and change every camera password",
+    "CAMERA_CMD_INJECTION": "patch the camera for CVE-2021-36260 at once and treat the device as compromised until re-flashed",
+    "FIRMWARE_TAMPERING": "allow only signed firmware, disable remote upgrades and re-flash the camera from the vendor image",
+    "CAMERA_SNAPSHOT_THEFT": "change the camera password and restrict who can reach its web interface",
+    "LOCK_PIN_BRUTE": "set a non-default PIN and lock the keypad API after a few wrong guesses",
+    "UNLOCK_REPLAY": "require signed, time-stamped unlock commands and forbid retained or Last-Will messages on lock topics",
+    "LOCK_LOG_TAMPERING": "forward the lock's access log to a central server the device cannot delete",
+    "SENSOR_SPOOFING": "authenticate publishers on sensor topics and cross-check readings with a second source",
+    "ALARM_SUPPRESSION": "lock alarm settings behind separate credentials and alert on every threshold change",
+    "SENSOR_FLOOD": "rate-limit publishers on the broker and require authentication for sensor topics",
 }
 
 

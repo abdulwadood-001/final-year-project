@@ -49,6 +49,15 @@ NAMES = {
     "T0883": "ICS: Internet Accessible Device",
     "T0866": "ICS: Exploitation of Remote Services",
     "T0869": "ICS: Standard Application Layer Protocol",
+    "T0839": "ICS: Module Firmware",
+    "T0831": "ICS: Manipulation of Control",
+    "T0872": "ICS: Indicator Removal on Host",
+    "T0856": "ICS: Spoof Reporting Message",
+    "T0878": "ICS: Alarm Suppression",
+    "T0814": "ICS: Denial of Service",
+    # Enterprise techniques used by the device-specific attacks
+    "T1601.001": "Modify System Image: Patch System Image",
+    "T1070.002": "Indicator Removal: Clear Linux or Mac System Logs",
 }
 
 TECHNIQUES_BY_TYPE = {
@@ -69,7 +78,18 @@ TECHNIQUES_BY_TYPE = {
     "MULTI_PROTOCOL_ATTACK":   ["T1046", "T1110"],
     "VIDEO_STREAM_ACCESS":     ["T1125", "T1078.001"],
     "DENIAL_OF_VIEW":          ["T0815"],
-    "ML_ANOMALY":              [],              # novelty, by definition not a known technique
+    # device-specific attacks
+    "CAMERA_AUTH_BYPASS":      ["T1190", "T1552.001", "T0866"],
+    "CAMERA_CMD_INJECTION":    ["T1190", "T1059.004", "T0866"],
+    "FIRMWARE_TAMPERING":      ["T1601.001", "T0839"],
+    "CAMERA_SNAPSHOT_THEFT":   ["T1125"],
+    "LOCK_PIN_BRUTE":          ["T1110.001", "T0855"],
+    "UNLOCK_REPLAY":           ["T0855", "T0831"],
+    "LOCK_LOG_TAMPERING":      ["T1070.002", "T0872"],
+    "SENSOR_SPOOFING":         ["T0856"],
+    "ALARM_SUPPRESSION":       ["T0878", "T0836"],
+    "SENSOR_FLOOD":            ["T0814", "T0815", "T1499"],
+    "ML_ANOMALY":             [],              # novelty, by definition not a known technique
 }
 
 COMMAND_RULES = [
@@ -89,6 +109,8 @@ COMMAND_RULES = [
     (r"/bin/busybox\s+[A-Z]{4,}",                       "T1584.005"),
     (r"echo\s+-e\s+['\"]?\\\\x",                        "T1027"),
     (r"\b(lockctl|sensorctl)\b",                        "T0855"),
+    (r"\b(rm|truncate|shred)\b[^;|&]*(/var/log|lock\.log)|>\s*/var/log/|lockctl\s+log\s+clear", "T1070.002"),
+    (r"\bsensorctl\s+set\s+alarm_enabled\s+(off|0|false)", "T0878"),
 ]
 _COMPILED = [(re.compile(rx), tid) for rx, tid in COMMAND_RULES]
 

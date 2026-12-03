@@ -231,13 +231,25 @@ def device_for_topic(topic):
 
 
 # ── control topics ─────────────────────────────────────────────────────────
-def apply_control(topic, payload, ip):
+def apply_control(topic, payload, ip, on_pin=None):
+    """Apply a control message. `on_pin(pin, ok)` is told about every PIN guess."""
     p = payload.strip()
     if topic in ("lock/cmd", "lock/set"):
+        pin = None
         try:
-            p = json.loads(p).get("action", p) if p.startswith("{") else p
+            if p.startswith("{"):
+                d = json.loads(p)
+                pin, p = d.get("pin"), d.get("action", p)
+            elif ":" in p:                          # "unlock:1234"
+                p, pin = p.split(":", 1)
         except Exception:
             pass
+        if pin is not None:
+            ok = str(pin)[:16] == STATE.field("smartlock", "pin")
+            if on_pin:
+                on_pin(str(pin)[:16], ok)
+            if not ok:
+                return None
         new = STATE.lock_action(str(p), actor=f"mqtt:{ip}")
         return {"lock_state": new} if new else None
     if topic in ("sensor/config/set", "sensor/cmd"):
@@ -414,7 +426,9 @@ class Client:
             capture.store(self.s, payload_b, "mqtt_payload", filename=topic)
         changed = None
         if topic in CONTROL_TOPICS:
-            changed = apply_control(topic, payload, self.ip)
+            changed = apply_control(topic, payload, self.ip,
+                                    on_pin=lambda pin, ok: self.s.event("pin_attempt", device=dev, payload=pin,
+                                                                        pin=pin, success=ok, via=via))
         self.s.event("mqtt_publish", device=dev, payload=payload[:4000], topic=topic, qos=qos, retain=retain,
                      client_id=self.client_id, target_device=dev, via=via,
                      control=topic in CONTROL_TOPICS, state_change=changed)

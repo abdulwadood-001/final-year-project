@@ -41,12 +41,14 @@ DEFAULTS = {
         "serial": "SL200-0009A3F1", "lock_state": "locked", "door": "closed",
         "battery": "87", "auto_lock": "on", "last_action": "", "last_actor": "",
         "last_change": "", "api_token": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "pin": "1234",          # keypad PIN (factory default; guessable on purpose)
     },
     "sensor": {
         "model": "ISN-4000", "vendor": "IndusSense", "firmware": "1.0.7",
         "serial": "ISN4K-21-00417", "temperature": "24.3", "pressure": "101.3",
         "humidity": "61.2", "temp_threshold": "80", "pressure_threshold": "150",
         "alarm": "none", "interval": "30", "mode": "auto", "plc_link": "up",
+        "alarm_enabled": "on",  # 'off' = alarms suppressed (ICS T0878)
     },
 }
 
@@ -122,6 +124,19 @@ class DeviceState:
     def changes(self, device, n=50):
         """Newest-first log of state changes made by attackers (or auto-lock)."""
         return self._range(f"changes:{device}", n)
+
+    def clear_changes(self, device):
+        """Wipe a device's change log – what an intruder does to hide (log tampering)."""
+        key = f"changes:{device}"
+        r = redis_client()
+        if r:
+            try:
+                r.ltrim(key, 1, 0)          # empties the list; DEL is not in the honeypot ACL
+                return
+            except Exception:
+                pass
+        with self._lock:
+            self._mem_lists.pop(key, None)
 
     # ── basic access ──────────────────────────────────────────────────────
     def init_defaults(self):
@@ -201,7 +216,7 @@ class DeviceState:
                  last_actor=actor, last_change=_now())
         return new
 
-    SENSOR_WRITABLE = ("temp_threshold", "pressure_threshold", "interval", "mode", "alarm")
+    SENSOR_WRITABLE = ("temp_threshold", "pressure_threshold", "interval", "mode", "alarm", "alarm_enabled")
 
     def sensor_config(self, actor, cfg):
         """Apply attacker-supplied sensor settings. `cfg` is a plain dict, so a
@@ -235,6 +250,8 @@ class DeviceState:
                 alarm = "TEMP_HIGH"
             elif p > float(s.get("pressure_threshold", 150)):
                 alarm = "PRESSURE_HIGH"
+            if s.get("alarm_enabled", "on").lower() in ("off", "0", "false", "disabled"):
+                alarm = "none"                      # suppressed: the breach is not raised
             self.set("sensor", temperature=f"{t:.1f}", pressure=f"{p:.1f}",
                      humidity=f"{h:.1f}", alarm=alarm)
             self._push("history:sensor", {"ts": _now(), "temperature": round(t, 1),

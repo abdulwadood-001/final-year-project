@@ -104,6 +104,13 @@ Data older than `RETENTION_DAYS` (90) is deleted automatically every day (SRS §
 | **AI analysis** | daily briefing, sessions per class, the most unusual sessions, device risk with reasons, model accuracy |
 | **Reports & Alerts** | PDF/CSV/JSON/STIX/ML-dataset downloads and the alert log |
 
+**Device-specific detections.** Ten types name the device and what was done to it:
+CAMERA_AUTH_BYPASS, CAMERA_CMD_INJECTION, FIRMWARE_TAMPERING, CAMERA_SNAPSHOT_THEFT (camera);
+LOCK_PIN_BRUTE, UNLOCK_REPLAY, LOCK_LOG_TAMPERING (lock); SENSOR_SPOOFING, ALARM_SUPPRESSION,
+SENSOR_FLOOD (sensor). Filter the Detections page by one of them; the details say what was taken
+or changed (for example the PIN that worked, or the threshold the alarm was pushed to). To see
+them all, run `docker compose --profile sim run --rm attacker --confirm-own-honeypot -s devices`.
+
 The search box finds commands, payloads, IPs and credentials. Sessions end after 60 minutes
 without activity; *Sign out* is at the bottom of the menu.
 

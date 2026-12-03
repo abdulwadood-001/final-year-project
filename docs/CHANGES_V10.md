@@ -47,3 +47,26 @@ Defects found and fixed on the way: BusyBox refused empty backup archives; the i
 treated mount points as changes; a "disabled" alert channel suppressed later alerts; the first
 forecast ran before ml_api was ready; risk reasons showed ratios against zero activity.
 Results: `docs/TEST_REPORT.md`, `docs/MODEL_CARD.md`, `docs/REQUIREMENTS_STATUS.md`.
+
+## Device-specific attacks (3 December 2026)
+
+Ten attacks that only make sense against one kind of device, each with emulator behaviour,
+a detection rule (`intel/rules.py`: `camera_attacks`, `lock_attacks`, `sensor_attacks`),
+MITRE ATT&CK / ATT&CK-for-ICS tags, an ML class, an alert setting, report advice and a
+simulator scenario (`-s devices`):
+
+| Device | Detection | Emulated behaviour |
+|---|---|---|
+| Camera | CAMERA_AUTH_BYPASS | CVE-2017-7921 `?auth=` backdoor: user list, configuration file, snapshot |
+| Camera | CAMERA_CMD_INJECTION | CVE-2021-36260 `PUT /SDK/webLanguage`; commands run in the fake BusyBox shell, redirected output readable |
+| Camera | FIRMWARE_TAMPERING | uploaded image classified as vendor image, ELF or script |
+| Camera | CAMERA_SNAPSHOT_THEFT | repeated `snapshot.cgi` / ONVIF grabs |
+| Lock | LOCK_PIN_BRUTE | 4-digit PIN on REST keypad, MQTT and `lockctl`; the right PIN unlocks |
+| Lock | UNLOCK_REPLAY | retained / Last-Will unlocks and repeated unlocks |
+| Lock | LOCK_LOG_TAMPERING | `DELETE /api/v1/logs`, `lockctl log clear`, `rm /var/log/lock.log` really empty the log |
+| Sensor | SENSOR_SPOOFING | fake readings through MQTT and `POST /api/readings` |
+| Sensor | ALARM_SUPPRESSION | `alarm_enabled=off` and extreme thresholds really silence the alarm |
+| Sensor | SENSOR_FLOOD | 100+ publishes to `sensor/#` in 5 minutes |
+
+Tests: `tests/test_device_attacks.py` (16 tests, including one that checks harmless use raises
+nothing). Full suite after the change: 177 passed, 1 skipped.
