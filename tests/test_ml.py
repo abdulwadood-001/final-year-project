@@ -252,3 +252,21 @@ def test_ai_endpoints(trained, monkeypatch):
     c = TestClient(api.app)
     for path in ("/api/ml/results", "/api/ai/summary", "/api/ai/narratives", "/api/risk", "/api/risk?device=sensor"):
         assert c.get(path).status_code == 200, path
+
+
+def test_narrator_corrects_technique_names_and_rejects_invented_ids(monkeypatch):
+    from ml import narrator
+    allowed = narrator.technique_names(["T0866", "T1078"])
+    assert allowed["T1078"] == "Valid Accounts" and "Exploitation of Remote Services" in allowed["T0866"]
+    fixed = narrator.check_techniques("Used T1078 (Valid Accounts) and T0866 (Spear Phishing via SMS).", allowed)
+    assert "Spear Phishing" not in fixed and "T0866 (ICS: Exploitation of Remote Services)" in fixed
+    assert narrator.check_techniques("Also T1117 (Speculative Execution).", allowed) is None
+    assert narrator.check_techniques("T1078 without a name", allowed) == "T1078 without a name"
+
+    def fake(url, body, headers=None):
+        return {"message": {"content": "They used T1117 (Speculative Execution)."}}
+    monkeypatch.setattr(narrator, "OLLAMA_URL", "http://ollama:11434")
+    monkeypatch.setattr(narrator, "_http_json", fake)
+    monkeypatch.setattr(narrator, "session_summary", lambda sid: {**SESSION, "techniques": {"T1105": "Ingress Tool Transfer"}})
+    n = narrator.session_report("s1")
+    assert n["source"] == "template" and "T1117" not in n["text"]

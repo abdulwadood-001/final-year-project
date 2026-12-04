@@ -96,7 +96,8 @@ def card(ev, meta):
               "* The forecaster is trained mostly on synthetic series; the two-week real baseline of FR-AI-07 needs the "
               "public deployment.",
               "* The narrator falls back to a template when no LLM answers within 30 s; reports say which one wrote them.",
-              "* Attacker text reaches the LLM only as quoted JSON data; the model is told never to follow instructions in it.", "",
+              "* Attacker text reaches the LLM only as quoted JSON data; the model is told never to follow instructions in it.",
+              "* The LLM gets the official ATT&CK names of the detected techniques; names it gets wrong are corrected, and a report that cites a technique not in the data is replaced by the template.", "",
               "## Reproduce", "", "```",
               "RUNS=40 PAR=6 python tests/gen_training_data.py   # labelled lab traffic, one address per run",
               "GROUND_TRUTH_FILE=holdout.jsonl RUNS=10 python tests/gen_training_data.py   # held-out set",

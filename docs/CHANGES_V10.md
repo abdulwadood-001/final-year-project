@@ -75,3 +75,14 @@ test (`ml/holdout.py`): **95.9 %** on 439 unseen sessions, 98.2 % in grouped CV 
 
 Tests: `tests/test_device_attacks.py` (16 tests, including one that checks harmless use raises
 nothing). Full suite after the change: 177 passed, 1 skipped.
+
+### 4 December 2026 – CI, monitoring, narrator accuracy
+
+* GitHub Actions backend job fixed: `requirements-dev.txt` now installs the ML packages and
+  fakeredis (`tests/test_ml.py` imports NumPy, so pytest stopped at collection). All three jobs pass.
+* Prometheus, Grafana, cAdvisor and Ollama with `llama3.1:8b` running on the lab laptop (GPU);
+  Ollama gets internet only while a model is pulled.
+* Narrator: llama3.1:8b put invented names next to real ATT&CK IDs (e.g. "T0866 Spear Phishing via
+  SMS"). The summary now carries the official names (`techniques`), wrong names are corrected, and a
+  report citing an ID that is not in the data falls back to the template. Eight live reports after
+  the change: all written by the LLM, 9–15 s each, all names correct.
