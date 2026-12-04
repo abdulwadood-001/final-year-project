@@ -415,8 +415,9 @@ def test_ground_truth_and_kappa():
 def test_simulator_scenarios_all_have_a_class():
     import simulate_attacks as sim
     from ml.ground_truth import CLASSES
-    assert set(sim.SCENARIOS) == set(sim.SCENARIO_CLASS)
-    assert set(sim.SCENARIO_CLASS.values()) == set(CLASSES)
+    RULE_ONLY = {"dos"}          # detected by the rate-based DoS rules, not an ML class
+    assert set(sim.SCENARIO_CLASS) | RULE_ONLY == set(sim.SCENARIOS)   # every scenario is ML-classified or rule-only
+    assert set(sim.SCENARIO_CLASS.values()) == set(CLASSES)            # ML scenarios still cover exactly the six classes
 
 
 # ── outage spool ───────────────────────────────────────────────────────────
@@ -563,7 +564,7 @@ def test_honeypots_get_no_secrets():
             assert "honeybot_ingest" in env["DATABASE_URL"], name
             bad = [k for k in env if any(x in k for x in ("PASSWORD", "TOKEN", "SMTP", "DASHBOARD"))]
             assert not bad, (name, bad)
-        if "TELEGRAM_BOT_TOKEN" in env or "SMTP_PASSWORD" in env:
+        if "SLACK_WEBHOOK_URL" in env or "SMTP_PASSWORD" in env:
             assert name == "intel"
 
 
@@ -603,7 +604,7 @@ def test_rising_severity_alerts(ip, monkeypatch):
     from intel import engine
     from alerts import notifier
     from common.db import fetchall
-    monkeypatch.setattr(notifier, "send_telegram", lambda t: ("sent", None))
+    monkeypatch.setattr(notifier, "send_slack", lambda t: ("sent", None))
     monkeypatch.setattr(notifier, "send_email", lambda *a, **k: ("sent", None))
     assert notifier.notify(engine.store([_det(ip, "MEDIUM")])) == 0      # below the threshold
     up = engine.store([_det(ip, "CRITICAL")])
@@ -611,7 +612,7 @@ def test_rising_severity_alerts(ip, monkeypatch):
     assert notifier.notify(up) == 1                                       # v0.7: never alerted
     assert engine.store([_det(ip, "CRITICAL")]) == []
     assert fetchall("SELECT COUNT(*), max(severity) FROM detections WHERE ip=%s", (ip,)) == [(1, "CRITICAL")]
-    assert fetchall("SELECT COUNT(*) FROM alerts WHERE ip=%s AND channel='telegram' AND status='sent'", (ip,)) == [(1,)]
+    assert fetchall("SELECT COUNT(*) FROM alerts WHERE ip=%s AND channel='email' AND status='sent'", (ip,)) == [(1,)]
 
 
 @needs_db
@@ -631,10 +632,10 @@ def test_no_duplicate_when_the_clock_hour_changes(ip):
 def test_failed_alert_does_not_suppress_the_next(ip, monkeypatch):
     from intel import engine
     from alerts import notifier
-    monkeypatch.setattr(notifier, "send_telegram", lambda t: ("failed", "no route"))
+    monkeypatch.setattr(notifier, "send_slack", lambda t: ("failed", "no route"))
     monkeypatch.setattr(notifier, "send_email", lambda *a, **k: ("failed", "no route"))
     notifier.notify(engine.store([_det(ip, "CRITICAL")]))
-    monkeypatch.setattr(notifier, "send_telegram", lambda t: ("sent", None))
+    monkeypatch.setattr(notifier, "send_slack", lambda t: ("sent", None))
     assert notifier.notify(engine.store([_det(ip, "HIGH", "MALWARE_DELIVERY")])) == 1
 
 

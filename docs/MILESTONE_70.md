@@ -133,5 +133,5 @@ simulator. Every dashboard page was opened in a real browser with zero console o
 | Socket.IO | native WebSocket (FastAPI) | no extra dependency; same push semantics |
 | RTSP H.264 stream via GStreamer | RTSP signalling + auth capture + valid SDP | attackers brute-force RTSP auth; stream content is secondary |
 | Kubernetes (K3s), Celery | Docker Compose, background worker loop | single-host research deployment |
-| Slack + Telegram + e-mail | Telegram + e-mail | two channels prove the design |
+| Slack + e-mail | Slack + e-mail | both channels delivered |
 | ClamAV + VirusTotal + OTX | YARA (offline) | no outbound lookups from the honeynet; reputation feeds are 100% work |

@@ -13,7 +13,7 @@ At 60%, the system does end-to-end what the scope promises for the non-AI module
   (Enterprise + ICS) technique IDs.
 - **Threat intelligence**: cross-session correlation per IP, GeoIP, credential-reuse
   campaigns, and indicators of compromise (URLs, IPs, file hashes).
-- **Real-time alerting** (Telegram + e-mail) with thresholds and deduplication.
+- **Real-time alerting** (Slack + e-mail) with thresholds and deduplication.
 - **A live dashboard**: world map, device-status cards, protocol charts, MITRE ranking,
   detection feed, IOCs, and full-text search.
 - **Safe deployment**: outbound isolation, API not public, hardened containers, pinned
@@ -50,7 +50,7 @@ double as the weak labels for it.
 | 6 | MQTT fixes + live telemetry from Redis; control topics change state | `mqtt_honeypot/` | `mosquitto_pub -t lock/cmd -m unlock` changes state | **Done** |
 | 7 | Session correlation + GeoIP | `intel/correlate.py`, `intel/geo.py` | `/api/sessions` returns country/city/lat/lon, protocols | **Done** |
 | 8 | MITRE ATT&CK tagging by rule | `intel/mitre.py` | each detection row has technique IDs on dashboard | **Done** |
-| 9 | Telegram alert with 10-min dedupe + threshold config | `alerts/notifier.py`, `alerts/alerts.yaml` | a brute-force run sends exactly one message | **Done** (e-mail added too) |
+| 9 | Slack alert with 10-min dedupe + threshold config | `alerts/notifier.py`, `alerts/alerts.yaml` | a brute-force run sends exactly one message | **Done** (e-mail added too) |
 | 10 | Dashboard: Leaflet map, device cards, MITRE column, RTSP in charts | `dashboard/dist/index.html` | map shows markers for attacking IPs | **Done** |
 | 11 | Outbound blocking + API not public | `deploy/firewall.sh`, compose, nginx | outbound request from inside a honeypot fails | **Done** |
 
@@ -63,7 +63,7 @@ double as the weak labels for it.
 | M3 Detection & Logging | ~75% | unified events, SSH+Telnet command capture, URL/file capture with SHA-256, full-text search, time-windowed rules. *(100%: YARA scan, PCAP sidecar)* |
 | M4 Threat Intelligence | ~70% | correlation, GeoIP, MITRE tags, campaigns, IOC store. *(100%: STIX 2.1 export, scheduled reports, external reputation feeds)* |
 | M5 Dashboard | ~75% | map, device cards, charts, MITRE, feed, IOCs, search, CSV export. *(100%: WebSocket live-push, PDF export, AI panel)* |
-| M6 Alerts | ~85% | Telegram + e-mail, thresholds, dedup/escalation, alert log. *(100%: per-user routing)* |
+| M6 Alerts | ~85% | Slack + e-mail, thresholds, dedup/escalation, alert log. *(100%: per-user routing)* |
 | M7 Deployment | ~75% | hardened compose, outbound firewall, Redis, non-root/read-only/cap-drop, pinned deps, CI. *(100%: Prometheus/Grafana, automated pg_dump backups)* |
 | M8 AI/ML | 0% (by plan) | **not started** — this is the 100% milestone. Training data is already being collected. |
 
@@ -95,7 +95,7 @@ objective. Get these signed off so the evaluators judge the agreed version:
 | Kubernetes (K3s) | Docker Compose only | single-host research deployment (LI-11) |
 | Celery job queue | background worker loop | low volume |
 | ClamAV + VirusTotal + AlienVault OTX | (100%) YARA; VirusTotal by hash if time | YARA covers malware-family ID |
-| Slack + Telegram + e-mail | Telegram + e-mail | two channels prove the design |
+| Slack + e-mail | Slack + e-mail | both channels delivered |
 | PyTorch *and* TensorFlow | (100%) scikit-learn + XGBoost | fewer heavy deps, smaller images |
 
 ## 7. Supervisor-name fix

@@ -436,9 +436,51 @@ def multi_protocol():
             for ip, n, protos, devs in rows]
 
 
+DOS_WINDOW_MIN = int(os.environ.get("DOS_WINDOW_MIN", 1))
+DOS_THRESHOLD = int(os.environ.get("DOS_THRESHOLD", 40))        # sessions from ONE ip in the window
+DDOS_MIN_IPS = int(os.environ.get("DDOS_MIN_IPS", 5))           # distinct sources flooding together
+DDOS_THRESHOLD = int(os.environ.get("DDOS_THRESHOLD", 150))     # total sessions in the window
+
+
+FLOOD_EVENTS = ("connect", "http_request")   # one per TCP connection and per HTTP request
+
+
+def denial_of_service():
+    """Connection/request-flood DoS (one source) and distributed DDoS (many sources).
+
+    Counts transport-level events (a `connect` per TCP connection, an `http_request` per
+    HTTP request) rather than sessions, because the HTTP honeypot groups a client's many
+    requests into a single session — a request flood is one session with hundreds of
+    events. Thresholds sit far above organic internet background noise (tens of events an
+    hour), so the rule does not fire on ordinary traffic."""
+    out = []
+    # DoS: a single source generating a burst of connections/requests (resource exhaustion)
+    for ip, proto, n in fetchall(f"""
+        SELECT ip, COALESCE(string_agg(DISTINCT protocol, ','), ''), COUNT(*) AS n
+        FROM events
+        WHERE event_type IN {FLOOD_EVENTS} AND ts > NOW() - INTERVAL '{DOS_WINDOW_MIN} minutes'
+        GROUP BY ip HAVING COUNT(*) >= %s
+    """, (DOS_THRESHOLD,)):
+        sev = "CRITICAL" if n >= DOS_THRESHOLD * 3 else "HIGH"
+        out.append(_det(ip, "DOS_FLOOD", sev,
+                        f"{n} connections/requests in {DOS_WINDOW_MIN} min from one source "
+                        f"({proto or '-'}) — connection/request flood / resource exhaustion", proto or None))
+    # DDoS: many distinct sources flooding the same protocol in the same window
+    for proto, n, ips, sample in fetchall(f"""
+        SELECT protocol, COUNT(*) AS n, COUNT(DISTINCT ip) AS ips, (array_agg(ip ORDER BY ip))[1]
+        FROM events
+        WHERE event_type IN {FLOOD_EVENTS} AND ts > NOW() - INTERVAL '{DOS_WINDOW_MIN} minutes'
+        GROUP BY protocol HAVING COUNT(DISTINCT ip) >= %s AND COUNT(*) >= %s
+    """, (DDOS_MIN_IPS, DDOS_THRESHOLD)):
+        out.append(_det(sample, "DISTRIBUTED_DOS", "CRITICAL",
+                        f"Distributed flood: {n} {proto} connections/requests from {ips} distinct "
+                        f"sources in {DOS_WINDOW_MIN} min — coordinated DDoS / botnet", proto))
+    return out
+
+
 ALL_RULES = [brute_force, credential_compromise, credential_stuffing, reconnaissance,
              malware_delivery, malware_family, mirai_and_post_exploitation, mqtt_and_ics, protocol_exploit,
-             stream_access, camera_attacks, lock_attacks, sensor_attacks, multi_protocol]
+             stream_access, camera_attacks, lock_attacks, sensor_attacks, multi_protocol, denial_of_service]
 
 
 def run_rules():

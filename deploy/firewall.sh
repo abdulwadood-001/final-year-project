@@ -7,8 +7,14 @@
 #  except replies to inbound attacker connections and traffic to the stack's own
 #  internal subnets. A "compromised" honeypot therefore cannot reach the
 #  internet or your LAN: it cannot attack anyone, fetch the malware it was told
-#  to download, or join a botnet. (DNS from the honeynet is dropped as well;
-#  container names like `db` resolve through Docker's embedded resolver.)
+#  to download, or join a botnet.
+#
+#  NOTE on DNS: this iptables layer does NOT stop name resolution. Docker's embedded
+#  resolver (127.0.0.11) answers from inside the daemon and forwards external names via
+#  the HOST, so those packets never traverse DOCKER-USER/FORWARD. External DNS is instead
+#  blackholed at the resolver level — the honeypot services set `dns: 127.0.0.1` in
+#  docker-compose.yml, which makes external lookups fail while internal container names
+#  (db, redis) still resolve. stack_check.sh asserts both (attacker-triggered gethostbyname).
 #
 #  v1.0: DOCKER-USER only sees FORWARDED packets. A honeypot could still open
 #  connections to services of the Docker HOST (its gateway address, e.g. the host's

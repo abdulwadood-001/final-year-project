@@ -54,6 +54,9 @@ TYPE_TO_CLASS = {
     "FIRMWARE_TAMPERING": "malware_delivery", "CAMERA_SNAPSHOT_THEFT": "brute_force",
     "LOCK_PIN_BRUTE": "brute_force", "UNLOCK_REPLAY": "botnet_c2", "LOCK_LOG_TAMPERING": "protocol_exploit",
     "SENSOR_SPOOFING": "botnet_c2", "ALARM_SUPPRESSION": "botnet_c2", "SENSOR_FLOOD": "botnet_c2",
+    # DoS/DDoS are detected by rate-based RULES, not the per-session classifier; at the
+    # per-session feature level a flood connection is content-free and short, like a scan.
+    "DOS_FLOOD": "port_scan", "DISTRIBUTED_DOS": "port_scan",
 }
 
 # features that the detection rules look at directly. The evaluation also trains WITHOUT

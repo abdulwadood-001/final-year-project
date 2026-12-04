@@ -182,7 +182,7 @@ def run_once():
 
 # ── "Detect now" ────────────────────────────────────────────────────────────
 # The API only QUEUES a request; the pass always runs in this process. (v0.7 ran it
-# inside the API container, which has no route to Telegram/SMTP: the alert failed there
+# inside the API container, which has no route to Slack/SMTP: the alert failed there
 # and was then treated as already handled, and the daily report was marked as sent.)
 REQ_QUEUE = "honeybot:detect:requests"
 REPLY_PREFIX = "honeybot:detect:reply:"

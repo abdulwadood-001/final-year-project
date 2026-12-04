@@ -524,6 +524,27 @@ def scn_sensor_flood(cfg):
         log("sensor_flood", f"mqtt error: {e}")
 
 
+def scn_dos(cfg):
+    """Single-source connection/request flood -> DOS_FLOOD (T1499 / ICS T0814).
+    A true DDoS needs many source IPs (a botnet); from one host this shows the
+    DoS side. The DISTRIBUTED_DOS rule is exercised with many IPs in
+    tests/test_dos_ddos.py, and fires in production off real botnet traffic."""
+    n = int(getattr(cfg, "dos_count", 0) or 70)
+    log("dos", f"HTTP request flood: {n} rapid requests from one source (DoS)")
+    url = f"http://{cfg.http_host}:{cfg.http_port}/"
+    start, done, rejected = time.time(), 0, 0
+    for _ in range(n):
+        try:
+            code, _b = http_get(url, timeout=3)
+            done += 1
+            if code in (429, 503):
+                rejected += 1
+        except Exception:
+            done += 1
+    log("dos", f"sent {done} requests in {time.time()-start:.1f}s "
+               f"({rejected} rate-limited by the honeypot)")
+
+
 def scn_benign(cfg):
     log("benign", "single banner grab + immediate disconnect")
     banner_grab(cfg.host, cfg.telnet_port)
@@ -787,8 +808,8 @@ def local_ips(cfg):
 
 
 def record_truth(cfg, name, start, end):
-    if not cfg.ground_truth:
-        return
+    if not cfg.ground_truth or name not in SCENARIO_CLASS:
+        return                               # rule-only scenarios (e.g. dos) are not an ML class
     row = {"scenario": name, "class": SCENARIO_CLASS[name], "seed": cfg.seed,
            "ips": sorted(set(local_ips(cfg)) | set(cfg.seen_as or [])),
            "start": datetime.fromtimestamp(start, timezone.utc).isoformat(),
@@ -804,7 +825,7 @@ SCENARIOS = {
     "cam_bypass": scn_cam_bypass, "cam_inject": scn_cam_inject, "firmware": scn_firmware,
     "snapshots": scn_snapshots, "pin_brute": scn_pin_brute, "unlock_replay": scn_unlock_replay,
     "log_wipe": scn_log_wipe, "sensor_spoof": scn_sensor_spoof, "alarm_off": scn_alarm_off,
-    "sensor_flood": scn_sensor_flood,
+    "sensor_flood": scn_sensor_flood, "dos": scn_dos,
 }
 
 

@@ -1,6 +1,6 @@
 # ─────────────────────────────────────────────────────────────────────────
 #  HoneyBot-IoT — alert thresholds & deduplication   (scope Module 6)
-#  Secrets (bot token, SMTP password) come from .env, never from this file.
+#  Secrets (SMTP password, Slack webhook URL) come from .env, never from this file.
 # ─────────────────────────────────────────────────────────────────────────
 
 # Lowest severity that triggers a notification:  LOW | MEDIUM | HIGH | CRITICAL
@@ -30,6 +30,8 @@ types:
   PROTOCOL_EXPLOIT:         { enabled: true,  min_severity: HIGH }
   POST_EXPLOITATION:        { enabled: true,  min_severity: MEDIUM }
   MULTI_PROTOCOL_ATTACK:    { enabled: true,  min_severity: CRITICAL }
+  DOS_FLOOD:                { enabled: true,  min_severity: HIGH }      # single-source connection flood
+  DISTRIBUTED_DOS:          { enabled: true,  min_severity: CRITICAL }  # many sources at once (DDoS)
   VIDEO_STREAM_ACCESS:      { enabled: true,  min_severity: MEDIUM }
   DENIAL_OF_VIEW:           { enabled: true,  min_severity: HIGH }
   # device-specific attacks
@@ -54,5 +56,4 @@ devices:
 
 channels:
   slack:    { enabled: true }   # needs SLACK_WEBHOOK_URL in .env
-  telegram: { enabled: true }   # needs TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID in .env
   email:    { enabled: true }   # needs SMTP_HOST, SMTP_USER, SMTP_PASSWORD, ALERT_EMAIL_TO in .env

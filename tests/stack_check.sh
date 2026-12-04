@@ -14,6 +14,7 @@ not()  { ! "$@"; }
 dc()   { docker compose "$@"; }
 sql()  { dc exec -T db sh -c 'psql -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"' _ "$1"; }
 conn() { dc exec -T "$1" python -c "import socket,sys; socket.create_connection((sys.argv[1],int(sys.argv[2])),4)" "$2" "$3"; }
+resolve() { dc exec -T "$1" python -c "import socket,sys; socket.gethostbyname(sys.argv[1])" "$2"; }
 
 echo "== services"
 for s in db redis firewall device_state ssh_honeypot telnet_honeypot http_honeypot mqtt_honeypot rtsp_honeypot api intel nginx backup; do
@@ -29,6 +30,14 @@ for s in ssh_honeypot http_honeypot telnet_honeypot; do
     t "$s cannot reach a LAN address"               not conn "$s" 192.168.1.1 80
 done
 t "honeypot still reaches the database" conn ssh_honeypot db 5432
+# attacker-triggered name resolution: a compromised honeypot must not be able to RESOLVE
+# an external name. Docker's embedded resolver (127.0.0.11) forwards external names to the
+# host and never traverses DOCKER-USER, so this fails unless DNS is blackholed (dns: 127.0.0.1).
+# The connect tests above do not catch this — DNS is the egress/exfil channel that does.
+for s in ssh_honeypot http_honeypot telnet_honeypot; do
+    t "$s cannot resolve external names (DNS egress blocked)" not resolve "$s" example.com
+done
+t "honeypot still resolves internal names (db)" resolve ssh_honeypot db
 # prove the host rule with a real listener on the Docker host's network namespace
 docker rm -f hb_host_probe >/dev/null 2>&1
 docker run -d --rm --name hb_host_probe --network host --entrypoint python honeybot/honeypot:1.0 -m http.server 18999 >/dev/null
@@ -53,7 +62,7 @@ t "anonymous Redis access is off"                 not dc exec -T ssh_honeypot py
 
 echo "== secrets and privileges"
 for s in ssh_honeypot telnet_honeypot http_honeypot mqtt_honeypot rtsp_honeypot device_state; do
-    t "$s has no foreign secrets" not sh -c "docker compose exec -T $s env | grep -E 'POSTGRES_PASSWORD|DASHBOARD|SMTP|TELEGRAM|DB_APP'"
+    t "$s has no foreign secrets" not sh -c "docker compose exec -T $s env | grep -E 'POSTGRES_PASSWORD|DASHBOARD|SMTP|SLACK|DB_APP'"
     t "$s filesystem is read-only" not dc exec -T "$s" sh -c 'echo x > /app/x'
     t "$s is not root" test "$(dc exec -T "$s" id -u | tr -d '\r')" != 0
 done

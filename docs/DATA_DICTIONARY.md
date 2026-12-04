@@ -79,7 +79,7 @@ context, hits)`. `hits` = number of distinct rows in
 `ioc_sightings(source event|detection|capture, source_id, type, value)`.
 
 ### alerts — every notification decision
-`ts, detection_id, ip, attack_type, severity, channel (telegram|email|dedupe), status
+`ts, detection_id, ip, attack_type, severity, channel (slack|email|dedupe), status
 (sent|suppressed|failed|disabled), message, error`. Daily and weekly reports are logged here
 as `DAILY_REPORT` / `WEEKLY_REPORT`.
 

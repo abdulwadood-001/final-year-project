@@ -3,7 +3,7 @@
 
     python deploy/make-env.py                     new .env (refuses to overwrite)
     python deploy/make-env.py --from OLD/.env     also keep your own settings from an old
-                                                  .env (dashboard login, Telegram, SMTP …);
+                                                  .env (dashboard login, Slack, SMTP …);
                                                   database passwords are always new
 Nothing secret is printed.
 """

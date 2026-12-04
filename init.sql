@@ -8,7 +8,7 @@
 --    campaigns  IPs grouped by shared credential sets (cross-session correlation)
 --    detections rule-based classifications + MITRE ATT&CK technique IDs
 --    iocs       indicators of compromise (URLs, hashes, IPs, domains)
---    alerts     notification log (Telegram / e-mail) incl. dedupe decisions
+--    alerts     notification log (Slack / e-mail) incl. dedupe decisions
 --    file_captures  stored malware samples: SHA-256, MIME/arch, YARA verdict (v0.7)
 --    ioc_sightings  one row per IOC observation, so iocs.hits is exact (v0.7)
 --  The whole file is idempotent: the API / intel engine re-apply it at start-up,
@@ -145,7 +145,7 @@ CREATE TABLE IF NOT EXISTS alerts (
     ip           TEXT,
     attack_type  TEXT,
     severity     TEXT,
-    channel      TEXT,      -- telegram | email | log
+    channel      TEXT,      -- slack | email | log
     status       TEXT,      -- sent | suppressed | failed | disabled
     message      TEXT,
     error        TEXT

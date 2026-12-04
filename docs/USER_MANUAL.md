@@ -19,7 +19,7 @@ dashboard). Technical background: `docs/ARCHITECTURE.md`. API reference: `docs/A
 
 ```bash
 python3 deploy/make-env.py        # .env with random passwords for database, Redis, export salt
-nano .env                          # set DASHBOARD_PASSWORD (≥ 10 characters); optional: Telegram, Slack, SMTP
+nano .env                          # set DASHBOARD_PASSWORD (≥ 10 characters); optional: Slack, SMTP
 docker compose up -d --build       # 19 services; the first ClamAV start downloads signatures (5 min)
 docker compose ps                  # all "Up"; db-init and auth-init "Exited (0)"
 ```
@@ -70,7 +70,7 @@ Data older than `RETENTION_DAYS` (90) is deleted automatically every day (SRS §
 
 ### A6. Alerts
 
-* Telegram: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` · Slack: `SLACK_WEBHOOK_URL` ·
+* Slack: `SLACK_WEBHOOK_URL` ·
   e-mail: `SMTP_*`, `ALERT_EMAIL_TO`. Restart: `docker compose up -d intel`.
 * Thresholds in `alerts/alerts.yaml`: global, per attack type, per protocol, per device.
 * Every decision (sent, suppressed, failed, disabled) appears under Reports & Alerts.

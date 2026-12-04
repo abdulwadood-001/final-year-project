@@ -206,6 +206,8 @@ ADVICE = {
     "SENSOR_SPOOFING": "authenticate publishers on sensor topics and cross-check readings with a second source",
     "ALARM_SUPPRESSION": "lock alarm settings behind separate credentials and alert on every threshold change",
     "SENSOR_FLOOD": "rate-limit publishers on the broker and require authentication for sensor topics",
+    "DOS_FLOOD": "rate-limit connections per source and put the device behind a firewall or reverse proxy",
+    "DISTRIBUTED_DOS": "use upstream DDoS protection or a scrubbing service; a single device cannot absorb a botnet flood",
 }
 
 

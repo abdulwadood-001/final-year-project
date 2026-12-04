@@ -1,7 +1,7 @@
 """
 HoneyBot-IoT — Alert & Notification system (scope Module 6).
 
-* channels   : Telegram Bot API, Slack incoming webhook and SMTP e-mail (HTML)
+* channels   : Slack incoming webhook and SMTP e-mail (HTML)
 * thresholds : alerts.yaml – global min severity + per attack-type overrides
 * dedupe     : one alert per attacker IP per window; a higher-severity detection
                (new, or an existing one whose severity rose) is escalated once,
@@ -9,7 +9,7 @@ HoneyBot-IoT — Alert & Notification system (scope Module 6).
                dashboard, not sent). An alert that failed on every channel does
                not suppress the next one.
 Every decision is written to the `alerts` table, so you can prove in the demo
-that a 500-attempt Hydra run produced exactly ONE Telegram message.
+that a 500-attempt Hydra run produced exactly ONE e-mail.
 """
 
 import os
@@ -18,7 +18,6 @@ import html
 import smtplib
 import logging
 import urllib.request
-import urllib.parse
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email.mime.application import MIMEApplication
@@ -97,7 +96,7 @@ def send_slack(text):
 
 def _recent_sent(ip, window):
     # an alert counts as delivered when some channel sent it, or when every channel is
-    # switched off (lab without Telegram/Slack/SMTP); failures never suppress the next one
+    # switched off (lab without Slack/SMTP); failures never suppress the next one
     rows = fetchall(f"""
         SELECT max(severity) FROM alerts
         WHERE ip=%s AND channel <> 'dedupe' AND ts > NOW() - INTERVAL '{int(window)} minutes'
@@ -137,19 +136,6 @@ def format_html(det, geo, ctx=None):
     return (f"<div style='font-family:Arial'><h2 style='background:{color};color:#fff;padding:10px'>"
             f"HoneyBot-IoT alert — {html.escape(det['attack_type'])}</h2><table>{trs}</table>"
             "<p style='color:#888;font-size:12px'>Automated alert from the HoneyBot-IoT research honeypot.</p></div>")
-
-
-def send_telegram(text):
-    token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
-    if not (token and chat) or not (config().get("channels") or {}).get("telegram", {}).get("enabled", True):
-        return "disabled", "TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set"
-    data = urllib.parse.urlencode({"chat_id": chat, "text": text, "disable_web_page_preview": "true"}).encode()
-    try:
-        with urllib.request.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", data, timeout=10) as r:
-            body = json.loads(r.read().decode())
-            return ("sent", None) if body.get("ok") else ("failed", str(body)[:300])
-    except Exception as e:
-        return "failed", str(e)[:300]
 
 
 def email_configured():
@@ -217,8 +203,6 @@ def notify(detections):
         escalation = bool(last)
         if escalation:
             text = "⬆️ ESCALATION\n" + text
-        tg_status, tg_err = send_telegram(text)
-        _record(det, "telegram", tg_status, text, tg_err)
         sl_status, sl_err = send_slack(text)
         _record(det, "slack", sl_status, text, sl_err)
         em_status, em_err = send_email(f"[HoneyBot-IoT] {det['severity']} {det['attack_type']} from {det['ip']}",
@@ -226,6 +210,6 @@ def notify(detections):
         _record(det, "email", em_status, text, em_err)
         execute("UPDATE detections SET alerted=TRUE WHERE id=%s", (det.get("id"),))
         sent += 1
-        log.info("ALERT %s %s %s | telegram=%s email=%s", det["severity"], det["attack_type"], det["ip"],
-                 tg_status, em_status)
+        log.info("ALERT %s %s %s | slack=%s email=%s", det["severity"], det["attack_type"], det["ip"],
+                 sl_status, em_status)
     return sent

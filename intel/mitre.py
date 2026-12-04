@@ -37,6 +37,8 @@ NAMES = {
     "T1125":     "Video Capture",
     "T1552.001": "Unsecured Credentials: Credentials In Files",
     "T1499":     "Endpoint Denial of Service",
+    "T1498":     "Network Denial of Service",
+    "T1498.001": "Network Denial of Service: Direct Network Flood",
     "T1584.005": "Compromise Infrastructure: Botnet",
     "T1027":     "Obfuscated Files or Information",
     # ICS
@@ -78,6 +80,8 @@ TECHNIQUES_BY_TYPE = {
     "MULTI_PROTOCOL_ATTACK":   ["T1046", "T1110"],
     "VIDEO_STREAM_ACCESS":     ["T1125", "T1078.001"],
     "DENIAL_OF_VIEW":          ["T0815"],
+    "DOS_FLOOD":               ["T1499", "T0814"],
+    "DISTRIBUTED_DOS":         ["T1498", "T1498.001", "T1499"],
     # device-specific attacks
     "CAMERA_AUTH_BYPASS":      ["T1190", "T1552.001", "T0866"],
     "CAMERA_CMD_INJECTION":    ["T1190", "T1059.004", "T0866"],

@@ -46,7 +46,7 @@
  │    │      YARA → rules → MITRE → correlate/GeoIP/IOCs        REST + /api/ws        │
  │    │      → alerts → daily/weekly PDF report                 STIX · PDF · metrics  │
  │    │              │ egress network                                  │              │
- │  backup service   └──► Telegram / SMTP                              │              │
+ │  backup service   └──► Slack / SMTP                              │              │
  │  (pg_dump + samples, SHA-256) → ./backups                           │              │
  └─────────────────────────────────────────────────────────────────────┼──────────────┘
                                                                        │
@@ -71,7 +71,7 @@
    protocol now reports the lock as open, and the change is logged.
 5. Every 30 s the intel engine YARA-scans new samples, then runs the rules over the time
    windows. It stores detections with MITRE IDs and pushes them to the dashboard. It updates
-   per-IP correlation, GeoIP, campaigns and IOCs, and sends de-duplicated Telegram/e-mail
+   per-IP correlation, GeoIP, campaigns and IOCs, and sends de-duplicated Slack/e-mail
    alerts.
 6. Analysts browse the dashboard and export STIX 2.1, CSV, the PDF report or the ML dataset.
 
@@ -82,7 +82,7 @@
 | honeynet | 5 honeypots (+ simulator) | attacker-facing; outbound blocked |
 | backnet (internal) | db, redis, device_state, honeypots, api, intel, nginx, backup, monitoring | data plane, no internet route |
 | frontnet | nginx (+ prometheus, grafana) | publishes the dashboard |
-| egress | intel | Telegram / SMTP only |
+| egress | intel | Slack / SMTP only |
 
 | Host port | Service |
 |---|---|

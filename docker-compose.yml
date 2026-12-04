@@ -9,7 +9,7 @@
 #    backnet  : internal only (internal: true) — DB, Redis, API, intel, backup.
 #    frontnet : Nginx only — publishes the dashboard on :80 (an internal network
 #               cannot publish ports, which broke the v0.6 dashboard).
-#    egress   : intel engine only — Telegram / SMTP alerts and reports.
+#    egress   : intel engine only — Slack / SMTP alerts and reports.
 #
 #  Quick start:   cp .env.example .env   (edit it)   &&   docker compose up -d --build
 #  Dashboard:     http://localhost/   (login printed by: docker compose logs auth-init)
@@ -68,7 +68,7 @@ x-honeypot: &honeypot
   image: honeybot/honeypot:1.0
   restart: unless-stopped
   # Attacker-facing: NO env_file. A compromised honeypot must not find the dashboard,
-  # SMTP, Telegram or database-owner secrets in its environment.
+  # SMTP, Slack or database-owner secrets in its environment.
   environment:
     DATABASE_URL: postgresql://honeybot_ingest:${DB_INGEST_PASSWORD:?run deploy/make-env.py}@db:5432/${POSTGRES_DB:-honeybot}
     REDIS_URL: redis://honeypot:${REDIS_HONEYPOT_PASSWORD:?run deploy/make-env.py}@redis:6379/0
@@ -80,6 +80,14 @@ x-honeypot: &honeypot
     CAPTURE_MAX_TOTAL_BYTES: ${CAPTURE_MAX_TOTAL_BYTES:-2147483648}
     MONITOR_IPS: ${MONITOR_IPS:-}          # health-probe source addresses (server: 172.31.76.1)
   networks: [honeynet, backnet]
+  # Blackhole external DNS (M7 isolation). Docker's embedded resolver (127.0.0.11)
+  # forwards external names to the host and is NOT seen by the DOCKER-USER FORWARD
+  # chain, so firewall.sh alone cannot stop a compromised honeypot from resolving
+  # (and DNS-tunnelling to) the internet. Pointing DNS at 127.0.0.1 makes external
+  # lookups fail (nothing listens on :53 in the container) while the embedded resolver
+  # still answers internal container names (db, redis) itself. Works on Linux and
+  # Windows/Docker-Desktop alike, because it is a resolver setting, not an iptables rule.
+  dns: ["127.0.0.1"]
   depends_on:
     db-init: { condition: service_completed_successfully }
     redis: { condition: service_started }
@@ -346,8 +354,6 @@ services:
     container_name: honeybot100_intel
     environment:                     # the only container with alert credentials
       <<: *backend-env
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
-      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
       SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
@@ -366,7 +372,7 @@ services:
       db-init: { condition: service_completed_successfully }
       redis: { condition: service_started }
       ml_api: { condition: service_healthy }
-    networks: [appnet, egress]    # egress: Telegram / SMTP for alerts and daily reports
+    networks: [appnet, egress]    # egress: Slack / SMTP for alerts and daily reports
 
   # ── dashboard: login init + Nginx (the ONLY public web entry) ─────────────
   auth-init:

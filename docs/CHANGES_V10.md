@@ -34,7 +34,7 @@
 
 Not tested yet: a clean image build (the package index was unreachable from containers on that day, so
 the test images reuse the dependency layers of v0.7 with identical pinned versions), a native Linux
-host, Node/dashboard tests, real Telegram/e-mail delivery, load.
+host, Node/dashboard tests, real Slack/e-mail delivery, load.
 
 ## Days 4–8 (final milestone, 30 November 2026)
 

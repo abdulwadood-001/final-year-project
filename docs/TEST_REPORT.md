@@ -33,12 +33,22 @@ What the backend suites cover:
 |---|---|---|
 | internet `1.1.1.1:443` | blocked | **reached** |
 | external DNS `8.8.8.8:53`, LAN `192.168.1.1` | blocked | – |
+| **resolve external name `example.com` (attacker-triggered DNS)** | **blocked (`gaierror`)** | reached |
+| resolve internal name `db` | reached | reached |
 | the Docker host (listener on the host network) | blocked | **reached** |
 | the database (needed) | reached | reached |
 | API, ML API, Nginx (management network) | unreachable (no route) | unreachable |
 
 The control run proves the blocked results are caused by the firewall, not by a bad
 network. Honeypots refuse to start without a fresh firewall heartbeat.
+
+**DNS egress finding (fixed).** The iptables layer does not stop name resolution: Docker's
+embedded resolver (127.0.0.11) forwards external names from the host and never traverses
+`DOCKER-USER`, so a honeypot could resolve external names (a DNS-tunnelling/exfiltration
+channel) even with the firewall on — and the earlier connect-only tests did not catch it.
+Fixed by setting `dns: 127.0.0.1` on the honeypots (external lookups fail, internal container
+names still resolve), and `stack_check.sh` now includes the attacker-triggered
+`gethostbyname` test above. See [`ISOLATION.md`](ISOLATION.md).
 
 ## 3. Security controls
 
@@ -177,7 +187,7 @@ all 21 scenarios (`-s all -s devices`) inside the honeynet.
 
 * Real internet traffic, the two-week AI baseline (FR-AI-07) and 99 % uptime (NFR-R-01):
   need the approved public server.
-* Telegram, Slack and e-mail delivery with real accounts: code paths tested with mocks; in the
+* Slack and e-mail delivery with real accounts: code paths tested with mocks; in the
   lab every channel is recorded as `disabled`.
 * Usability with users (NFR-U-02): protocol and SUS form in `docs/USABILITY_TEST.md`.
 * PCAP at 100 Mbit/s (NFR-P-04): the capture runs on the bridge; throughput was not stress-tested.

@@ -21,6 +21,7 @@ Evidence: `docs/TEST_REPORT.md`, `docs/MODEL_CARD.md`, `docs/CHANGES_V10.md` and
 | FR-AD-07 | Done | ClamAV service; EICAR detected live, CRITICAL alert |
 | FR-AD-08 | Done | tcpdump on the honeynet bridge; per-session .pcap download |
 | FR-AD-09 | Done – different technology | PostgreSQL 16 with psycopg2 instead of SQLAlchemy; full-text search and indexes |
+| FR-AD-10 | Done | DoS (DOS_FLOOD) and DDoS (DISTRIBUTED_DOS) rate-based rules; 27 attack types detected across scan, credential, malware, protocol-exploit, device and DoS vectors — see ATTACK_COVERAGE.md and MITRE_MAPPING.md |
 | FR-AD-10 | Done | /api/kpi and dashboard panel |
 | FR-AI-01 | Done | XGBoost classifier, 95.9 % on held-out runs (98.2 % CV) |
 | FR-AI-02 | Done | 50+ features incl. timing, commands, payloads |
@@ -28,7 +29,7 @@ Evidence: `docs/TEST_REPORT.md`, `docs/MODEL_CARD.md`, `docs/CHANGES_V10.md` and
 | FR-AI-04 | Change request | 5-fold CV > 85 % met; trained on own labelled lab traffic – the Cowrie dataset is not labelled for these classes |
 | FR-AI-05 | Done | ml_api FastAPI service, 1.8 ms |
 | FR-AI-06 | Done | Isolation Forest |
-| FR-AI-07 | Needs the public deployment | baseline from two weeks of real traffic |
+| FR-AI-07 | In progress (live) | public server deployed on AWS; baseline from a 3-day real-traffic capture (real attackers already arriving); real-data evaluation is the one remaining item |
 | FR-AI-08 | Done | novelty 0–1, ML_ANOMALY detection and alert |
 | FR-AI-09 | Done | Ollama LLaMA 3.1 8B (local, GPU); OpenAI-compatible API optional |
 | FR-AI-10 | Done | structured JSON summary |
@@ -38,7 +39,7 @@ Evidence: `docs/TEST_REPORT.md`, `docs/MODEL_CARD.md`, `docs/CHANGES_V10.md` and
 | FR-AI-14 | Done | hourly 0–100 risk with factors |
 | FR-AI-15 | Done | risk with reasons on device cards |
 | FR-AL-01 | Done | HTML e-mail with credentials and AI assessment |
-| FR-AL-02 | Done | Telegram and Slack webhooks (need the accounts) |
+| FR-AL-02 | Done | Slack webhook and SMTP e-mail (need the accounts) |
 | FR-AL-03 | Done | thresholds per type, protocol and device |
 | FR-AL-04 | Done | de-duplication window, escalation |
 | FR-AL-05 | Done | alert log on the dashboard |
@@ -121,7 +122,7 @@ Evidence: `docs/TEST_REPORT.md`, `docs/MODEL_CARD.md`, `docs/CHANGES_V10.md` and
 | NFR-R-04 | Done | stale-data banner, polling fallback |
 | NFR-S-01 | Done | read-only root file systems |
 | NFR-S-02 | Done | seccomp profile |
-| NFR-S-03 | Done | egress filtering, tested |
+| NFR-S-03 | Done | egress filtering (TCP/UDP via iptables + external-DNS blackhole), attacker-triggered DNS test; see ISOLATION.md |
 | NFR-S-04 | Done | HTTPS only, TLS 1.2+ |
 | NFR-S-05 | Done | session login, 60 min idle |
 | NFR-S-06 | Done | integrity checks + redeploy |

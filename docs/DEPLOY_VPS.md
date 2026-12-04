@@ -42,7 +42,11 @@ The same scripts work unchanged on AWS; only the console steps differ.
    every command below.
 
 AWS permits honeypots on your own instances; the isolation firewall makes sure the
-instance never attacks anyone (AWS's acceptable-use policy forbids that).
+instance never attacks anyone (AWS's acceptable-use policy forbids that). Isolation has
+two layers — iptables (`DOCKER-USER`) for outbound TCP/UDP, and `dns: 127.0.0.1` on the
+honeypots to blackhole external name resolution (which iptables cannot see). Both are
+verified by `tests/stack_check.sh`, including an attacker-triggered DNS-resolution check.
+See [`ISOLATION.md`](ISOLATION.md) for the full guarantees and the Windows lab-only note.
 
 ## 2. Copy the project and run setup
 

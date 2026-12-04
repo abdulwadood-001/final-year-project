@@ -7,7 +7,7 @@ Three emulated IoT devices (CCTV camera, smart lock, industrial sensor) over fiv
 (SSH, Telnet, HTTP/HTTPS, MQTT, RTSP with real H.264 video), one shared state per device,
 a unified event store, rule-based detection with MITRE ATT&CK, malware capture with YARA
 and ClamAV, packet capture per session, GreyNoise reputation, STIX 2.1, PDF reports, alerts
-on Telegram/Slack/e-mail, and **Module 8 AI**: an XGBoost attack classifier, an Isolation
+on Slack/e-mail, and **Module 8 AI**: an XGBoost attack classifier, an Isolation
 Forest novelty detector, an LSTM risk forecaster and an LLM threat narrator — shown on a
 React SOC dashboard behind HTTPS and a session login, in an isolated, hardened Docker stack.
 
@@ -20,6 +20,9 @@ React SOC dashboard behind HTTPS and a session login, in an isolated, hardened D
 | `docs/TEST_REPORT.md` | test results of v1.0 |
 | `docs/CHANGES_V10.md` | what changed from v0.7, defect by defect |
 | `docs/ADDING_A_DEVICE.md` | how to add a new device type |
+| `docs/ATTACK_COVERAGE.md` | every attack vector and a live detection run (scan, DoS/DDoS, device attacks) |
+| `docs/MITRE_MAPPING.md` | how observed behaviour maps to MITRE ATT&CK tactics/techniques |
+| `docs/ISOLATION.md` | outbound isolation guarantees, DNS egress control, how it is tested |
 | `docs/USABILITY_TEST.md` | the usability test protocol (SUS) |
 | `docs/DEPLOY_VPS.md` | deploying on an internet-facing server (`deploy/vps/setup.sh`) |
 | `docs/DEMO_SCRIPT.md` | script for the demo video |
@@ -70,7 +73,7 @@ Every interaction is one row in `events`. Every 30 s the intelligence engine:
    score** with reasons;
 6. writes **incident reports** for HIGH/CRITICAL sessions and a daily briefing (local LLM via
    Ollama, template fallback);
-7. sends **alerts** (Telegram, Slack, e-mail) with per type/protocol/device thresholds,
+7. sends **alerts** (Slack, e-mail) with per type/protocol/device thresholds,
    de-duplication and escalation.
 
 **AI results** (labels independent of the rules): **95.9 % accuracy on held-out attack runs the
@@ -81,7 +84,7 @@ attacker IP (macro F1 0.935); about 3 ms per session. See `docs/MODEL_CARD.md`.
 
 ```bash
 python3 deploy/make-env.py        # .env with random passwords
-nano .env                          # DASHBOARD_PASSWORD; optional Telegram / Slack / SMTP / GreyNoise key
+nano .env                          # DASHBOARD_PASSWORD; optional Slack / SMTP / GreyNoise key
 docker compose up -d --build
 docker compose ps                  # everything Up; db-init and auth-init Exited (0)
 ```

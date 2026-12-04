@@ -37,6 +37,6 @@ need a decision. Please tick and sign.
 
 * FR-AI-07 two weeks of real traffic as AI baseline; NFR-R-01 99 % uptime — after C1.
 * NFR-U-02 usability test with 3–5 participants (`docs/USABILITY_TEST.md`).
-* Live Telegram / Slack / e-mail alert with real accounts.
+* Live Slack / e-mail alert with real accounts.
 
 Supervisor: ____________________   Date: __________   Signature: ____________________
