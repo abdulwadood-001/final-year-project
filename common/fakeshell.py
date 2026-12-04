@@ -699,7 +699,7 @@ class FakeShell:
         for f in files:
             p = self._abs(f)
             if p in self.dirs:
-                out.append(f"cat: read error: Is a directory")
+                out.append("cat: read error: Is a directory")
             elif self._exists(p):
                 out.append(self._read(p) or "")
             else:

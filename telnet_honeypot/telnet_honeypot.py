@@ -175,7 +175,7 @@ async def serve(reader, writer, ip, sport):
         if not user:
             return
         shell = FakeShell(DEVICE, session=session, user="root" if user != "operator" else "operator")
-        await io.send(f"\r\nBusyBox v1.24.1 (2020-08-17 09:10:02 UTC) built-in shell (ash)\r\n"
+        await io.send("\r\nBusyBox v1.24.1 (2020-08-17 09:10:02 UTC) built-in shell (ash)\r\n"
                       "Enter 'help' for a list of built-in commands.\r\n\r\n")
         while True:
             await io.send(shell.prompt)

@@ -75,8 +75,8 @@ def card(ev, meta):
     real = (f" On the few real hourly series available it scored {fc['real_mae']} vs {fc['real_naive_mae']}."
             if "real_mae" in fc else "")
     lines += ["",
-              f"**Novelty detector.** When one class is left out of the Isolation Forest's training, the left-out sessions get "
-              f"higher scores than the known ones with these AUC values: " +
+              "**Novelty detector.** When one class is left out of the Isolation Forest's training, the left-out sessions get "
+              "higher scores than the known ones with these AUC values: " +
               ", ".join(f"{LABEL.get(k, k)} {v}" for k, v in iso["unseen_class_auc"].items()) +
               ". It recognises really different behaviour (protocol exploits, MQTT C2) well and SSH-based variants "
               "(brute force, malware delivery) poorly — they look alike.", "",
