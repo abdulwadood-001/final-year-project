@@ -193,13 +193,19 @@ def malware_family():
     return out
 
 
-def mirai_and_post_exploitation():
-    out = []
-    rows = fetchall("""
+def _command_sessions():
+    """Per-session command lists for the last 15 min. Both command-stream rules use this,
+    and run_rules() fetches it once per pass so the query is not run twice."""
+    return fetchall("""
         SELECT session_id, ip, protocol, device, array_agg(command ORDER BY ts)
         FROM events WHERE event_type='command' AND ts > NOW() - INTERVAL '15 minutes'
         GROUP BY session_id, ip, protocol, device
     """)
+
+
+def mirai_and_post_exploitation(cmd_rows=None):
+    out = []
+    rows = _command_sessions() if cmd_rows is None else cmd_rows
     for sid, ip, proto, dev, cmds in rows:
         cmds = [c for c in cmds if c]
         joined = " ; ".join(cmds)
@@ -212,6 +218,41 @@ def mirai_and_post_exploitation():
             out.append(_det(ip, "POST_EXPLOITATION", "MEDIUM",
                             f"{disc} system-discovery commands after login ({len(cmds)} commands total)",
                             proto, dev, sid))
+    return out
+
+
+CRYPTOMINER_RE = re.compile(r"xmrig|minerd|cpuminer|cgminer|\bstratum\+tcp\b|donate-level|cryptonight|"
+                            r"randomx|/c3pool/|pool\.(?:minexmr|supportxmr|hashvault)|\bnanopool\b|\bmonero\b", re.I)
+EXFIL_RE = re.compile(r"(?:cat|tar|cp|dd|gzip|zip)\b[^|;]*(?:/etc/shadow|/etc/passwd|\.db\b|\.sqlite|config\.json|"
+                      r"lock\.log|id_rsa|\.pem)[^|;]*\|\s*(?:nc|ncat|curl|wget|socat)\b"
+                      r"|curl\s+[^|;]*-T\s|wget\s+[^|;]*--post-file|\bscp\s+\S+@|\bnc\b[^|;]*<\s*/", re.I)
+TUNNEL_RE = re.compile(r"\bssh\b[^|;]*\s-[RLD]\b|\bproxychains\b|\bchisel\b|\bsocat\b[^|;]*(?:TCP|OPENSSL|EXEC)|"
+                       r"-o\s*ProxyCommand|\bfrp[cs]\b|\bngrok\b", re.I)
+DESTRUCT_RE = re.compile(r"\brm\s+-rf\s+/(?!tmp\b)|\bmkfs\b|\bdd\s+if=/dev/(?:zero|urandom)\s+of=/|"
+                         r":\(\)\s*\{\s*:\s*\|\s*:|\bshred\b|openssl\s+enc\b[^|;]*-out|\bwipefs\b", re.I)
+
+
+def advanced_post_exploitation(cmd_rows=None):
+    """Command-stream detections for what an intruder does AFTER a shell: cryptomining,
+    data exfiltration, tunnelling/pivoting and destructive (ransomware-style) actions."""
+    out = []
+    rows = _command_sessions() if cmd_rows is None else cmd_rows
+    for sid, ip, proto, dev, cmds in rows:
+        joined = " ; ".join(c for c in cmds if c)
+        if not joined:
+            continue
+        if CRYPTOMINER_RE.search(joined):
+            out.append(_det(ip, "CRYPTOMINING", "HIGH",
+                            f"Cryptominer deployed / mining-pool command: {joined[:160]}", proto, dev, sid))
+        if EXFIL_RE.search(joined):
+            out.append(_det(ip, "DATA_EXFILTRATION", "HIGH",
+                            f"Sensitive data staged for exfiltration: {joined[:160]}", proto, dev, sid))
+        if TUNNEL_RE.search(joined):
+            out.append(_det(ip, "TUNNELING_PIVOT", "HIGH",
+                            f"Tunnelling / pivot attempt from the honeypot: {joined[:160]}", proto, dev, sid))
+        if DESTRUCT_RE.search(joined):
+            out.append(_det(ip, "DATA_DESTRUCTION", "CRITICAL",
+                            f"Destructive / ransomware-style command: {joined[:160]}", proto, dev, sid))
     return out
 
 
@@ -480,14 +521,17 @@ def denial_of_service():
 
 ALL_RULES = [brute_force, credential_compromise, credential_stuffing, reconnaissance,
              malware_delivery, malware_family, mirai_and_post_exploitation, mqtt_and_ics, protocol_exploit,
-             stream_access, camera_attacks, lock_attacks, sensor_attacks, multi_protocol, denial_of_service]
+             stream_access, camera_attacks, lock_attacks, sensor_attacks, multi_protocol, denial_of_service,
+             advanced_post_exploitation]
 
 
 def run_rules():
     dets = []
+    cmd_rows = _command_sessions()                       # fetched once, shared by the command-stream rules
+    command_rules = (mirai_and_post_exploitation, advanced_post_exploitation)
     for rule in ALL_RULES:
         try:
-            dets.extend(rule())
+            dets.extend(rule(cmd_rows) if rule in command_rules else rule())
         except Exception as e:  # one broken rule must not stop the others
             import logging
             logging.getLogger("rules").error("%s failed: %s", rule.__name__, e)

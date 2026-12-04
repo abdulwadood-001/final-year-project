@@ -15,11 +15,11 @@ python tests/simulate_attacks.py --host 127.0.0.1 --http-host 127.0.0.1 --telnet
 Then force a detection pass (`docker compose exec intel python -c "from intel import engine; engine.run_once()"`)
 or wait for the engine's periodic pass, and open the Detections page.
 
-`-s all` runs 22 scenarios; `-s dos` runs the flood on its own; `-s devices` runs the ten
+`-s all` runs 26 scenarios; `-s dos` runs the flood on its own; `-s devices` runs the ten
 device-specific attacks. Traffic from the operator's own address is tagged for exclusion
 so it never pollutes the real-traffic baseline.
 
-## Attack vectors and what fired (live run, 22 scenarios)
+## Attack vectors and what fired (live run, 26 scenarios)
 
 | Category | Scenario(s) | Detection(s) produced | Max severity | MITRE techniques |
 |---|---|---|---|---|
@@ -33,11 +33,25 @@ so it never pollutes the real-traffic baseline.
 | **Cross-protocol** | (any source on ≥2 protocols) | MULTI_PROTOCOL_ATTACK | CRITICAL | T1046, T1110 |
 | **Denial of service** | `dos` | DOS_FLOOD | HIGH→CRITICAL | T1499, T0814 |
 | **Distributed DoS** | many sources (botnet) | DISTRIBUTED_DOS | CRITICAL | T1498, T1498.001, T1499 |
+| **Cryptomining** | `cryptominer` | CRYPTOMINING | HIGH | T1496 |
+| **Data exfiltration** | `exfil` | DATA_EXFILTRATION | HIGH | T1041, T1048 |
+| **Tunnelling / pivot** | `tunnel` | TUNNELING_PIVOT | HIGH | T1572, T1090 |
+| **Destruction / ransomware** | `destruct` | DATA_DESTRUCTION | CRITICAL | T1485, T1486 |
 | **Benign baseline** | `benign` | (no detection — correct) | — | — |
 
-**27 distinct detection types fired in a single run.** Every attack is mapped to one or
+**31 distinct detection types fired across the full run.** Every attack is mapped to one or
 more MITRE ATT&CK techniques from the Enterprise and ICS matrices (see
 [`MITRE_MAPPING.md`](MITRE_MAPPING.md) for the behaviour→technique justification).
+
+### Post-exploitation shell behaviour (new)
+
+Once an intruder has a shell, HoneyBot classifies what they *do* from the command stream
+(`intel/rules.py`, `advanced_post_exploitation`): **CRYPTOMINING** (miner binary + mining-pool
+`stratum+tcp` command, T1496), **DATA_EXFILTRATION** (reading `/etc/shadow`/config and piping to
+`nc`/`curl -T`, T1041/T1048), **TUNNELING_PIVOT** (`ssh -R/-L/-D`, `proxychains`, `chisel`,
+T1572/T1090) and **DATA_DESTRUCTION** (`rm -rf /`, `dd if=/dev/zero`, `openssl enc -out`,
+T1485/T1486). `tests/test_advanced_attacks.py` verifies each, and that ordinary discovery
+commands (`ls`, `uname`, `ps`) are **not** flagged.
 
 ## Denial of service (new in this iteration)
 

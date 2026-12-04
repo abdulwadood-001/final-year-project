@@ -208,6 +208,10 @@ ADVICE = {
     "SENSOR_FLOOD": "rate-limit publishers on the broker and require authentication for sensor topics",
     "DOS_FLOOD": "rate-limit connections per source and put the device behind a firewall or reverse proxy",
     "DISTRIBUTED_DOS": "use upstream DDoS protection or a scrubbing service; a single device cannot absorb a botnet flood",
+    "CRYPTOMINING": "block outbound mining-pool traffic and alert on sustained high CPU on IoT devices",
+    "DATA_EXFILTRATION": "restrict outbound traffic, encrypt data at rest, and alert on bulk reads of credential files",
+    "TUNNELING_PIVOT": "block outbound connections from devices and disable SSH port forwarding and proxy tools",
+    "DATA_DESTRUCTION": "keep offline backups and restrict delete/write on device storage; alert on mass deletion or encryption",
 }
 
 

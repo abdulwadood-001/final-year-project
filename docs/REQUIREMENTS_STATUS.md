@@ -21,7 +21,7 @@ Evidence: `docs/TEST_REPORT.md`, `docs/MODEL_CARD.md`, `docs/CHANGES_V10.md` and
 | FR-AD-07 | Done | ClamAV service; EICAR detected live, CRITICAL alert |
 | FR-AD-08 | Done | tcpdump on the honeynet bridge; per-session .pcap download |
 | FR-AD-09 | Done – different technology | PostgreSQL 16 with psycopg2 instead of SQLAlchemy; full-text search and indexes |
-| FR-AD-10 | Done | DoS (DOS_FLOOD) and DDoS (DISTRIBUTED_DOS) rate-based rules; 27 attack types detected across scan, credential, malware, protocol-exploit, device and DoS vectors — see ATTACK_COVERAGE.md and MITRE_MAPPING.md |
+| FR-AD-10 | Done | DoS/DDoS rate-based rules + post-exploitation detections (cryptomining, data exfiltration, tunnelling/pivot, destruction/ransomware); 31 attack types across scan, credential, malware, protocol-exploit, device, DoS and post-exploit vectors — see ATTACK_COVERAGE.md and MITRE_MAPPING.md |
 | FR-AD-10 | Done | /api/kpi and dashboard panel |
 | FR-AI-01 | Done | XGBoost classifier, 95.9 % on held-out runs (98.2 % CV) |
 | FR-AI-02 | Done | 50+ features incl. timing, commands, payloads |

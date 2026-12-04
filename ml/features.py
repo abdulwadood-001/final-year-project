@@ -57,6 +57,9 @@ TYPE_TO_CLASS = {
     # DoS/DDoS are detected by rate-based RULES, not the per-session classifier; at the
     # per-session feature level a flood connection is content-free and short, like a scan.
     "DOS_FLOOD": "port_scan", "DISTRIBUTED_DOS": "port_scan",
+    # post-exploitation shell behaviour (command-stream rules)
+    "CRYPTOMINING": "malware_delivery", "DATA_DESTRUCTION": "malware_delivery",
+    "DATA_EXFILTRATION": "botnet_c2", "TUNNELING_PIVOT": "botnet_c2",
 }
 
 # features that the detection rules look at directly. The evaluation also trains WITHOUT

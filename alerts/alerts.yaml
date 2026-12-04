@@ -32,6 +32,10 @@ types:
   MULTI_PROTOCOL_ATTACK:    { enabled: true,  min_severity: CRITICAL }
   DOS_FLOOD:                { enabled: true,  min_severity: HIGH }      # single-source connection flood
   DISTRIBUTED_DOS:          { enabled: true,  min_severity: CRITICAL }  # many sources at once (DDoS)
+  CRYPTOMINING:             { enabled: true,  min_severity: HIGH }      # miner dropped / mining-pool command
+  DATA_EXFILTRATION:        { enabled: true,  min_severity: HIGH }      # sensitive data staged for exfil
+  TUNNELING_PIVOT:          { enabled: true,  min_severity: HIGH }      # SSH tunnel / proxy / pivot attempt
+  DATA_DESTRUCTION:         { enabled: true,  min_severity: CRITICAL }  # wipe / ransomware-style commands
   VIDEO_STREAM_ACCESS:      { enabled: true,  min_severity: MEDIUM }
   DENIAL_OF_VIEW:           { enabled: true,  min_severity: HIGH }
   # device-specific attacks

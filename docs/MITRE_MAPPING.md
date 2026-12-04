@@ -62,6 +62,14 @@ observable that triggers it.
 | Firmware image pushed to the camera | FIRMWARE_TAMPERING | **T1601.001** Patch System Image, **T0839** ICS Module Firmware | Overwriting device firmware maps to the firmware-modification techniques. |
 | Access/log deletion on the lock | LOCK_LOG_TAMPERING | **T1070.002** Clear Linux Logs, **T0872** ICS Indicator Removal | Clearing logs to hide activity is indicator removal. |
 
+### Post-exploitation: Impact, Exfiltration, Command-and-Control
+| Observed behaviour | Detection | Technique | Why |
+|---|---|---|---|
+| Miner binary dropped + `stratum+tcp` mining-pool command | CRYPTOMINING | **T1496** Resource Hijacking | Using the device's CPU to mine cryptocurrency is resource hijacking. |
+| Reading `/etc/shadow`/config and piping to `nc` / `curl -T` | DATA_EXFILTRATION | **T1041** Exfiltration Over C2 Channel, **T1048** Over Alternative Protocol | Sending stolen data out over the attacker's channel / an alternative protocol. |
+| `ssh -R/-L/-D`, `proxychains`, `chisel`, `socat` | TUNNELING_PIVOT | **T1572** Protocol Tunneling, **T1090** Proxy | Opening a tunnel/proxy to pivot through the device into the network. |
+| `rm -rf /`, `dd if=/dev/zero`, `openssl enc -out`, `shred` | DATA_DESTRUCTION | **T1485** Data Destruction, **T1486** Data Encrypted for Impact | Wiping or encrypting device data (destructive / ransomware behaviour). |
+
 ### Device-specific (CVE-backed)
 | Observed behaviour | Detection | Technique | Why |
 |---|---|---|---|
@@ -84,6 +92,9 @@ observable that triggers it.
 | `rm -rf`, `history -c` | T1070.004 File Deletion |
 | `crontab`, `/etc/cron…` | T1053.003 Cron |
 | `/bin/busybox MIRAI` | T1584.005 Botnet |
+| `xmrig … stratum+tcp://…` | T1496 Resource Hijacking |
+| `ssh -R …`, `proxychains`, `chisel` | T1572 Protocol Tunneling |
+| `dd if=/dev/zero of=/…`, `shred`, `openssl enc -out` | T1485 Data Destruction |
 
 Every technique ID used is defined with its human-readable name in `NAMES`
 (`intel/mitre.py`), and `tests/test_device_attacks.py` + `tests/test_v10.py` assert that
