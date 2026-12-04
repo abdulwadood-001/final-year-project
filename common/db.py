@@ -169,6 +169,10 @@ def _now():
 # database answers again. Nothing overtakes the spool, so a session row is always
 # written before its events.
 SPOOL_DIR = os.environ.get("SPOOL_DIR", "")
+# Addresses of our own health probes (the uptime sampler connects from the Docker gateway).
+# A connection from one of them that only connects and disconnects is not stored, so the
+# probes do not fill the event store; anything more (a login, a request) is logged as usual.
+MONITOR_IPS = {a.strip() for a in os.environ.get("MONITOR_IPS", "").split(",") if a.strip()}
 SPOOL_MAX = int(os.environ.get("SPOOL_MAX_BYTES", 200 * 1024 * 1024))
 FLUSH_ATTEMPTS = 3
 _write_lock = threading.RLock()        # writer thread vs. shutdown handler
@@ -385,6 +389,16 @@ def log_event(session, event_type, username=None, password=None, success=None,
               command=None, payload=None, device=None, **raw):
     """Write one event row for `session` (a Session object). `device` overrides the
     session's device for protocols that serve several devices (MQTT)."""
+    pending = getattr(session, "_pending", None)
+    if pending is not None:
+        if event_type in ("connect", "disconnect", "malformed"):   # a bare TCP probe
+            if event_type == "connect":
+                pending.append(("event", dict(device=device, **raw)))
+            return
+        session._pending = None                  # real activity from a probe address: store it all
+        _enqueue(*pending[0])
+        for _, kw in pending[1:]:
+            log_event(session, "connect", **kw)
     ts = _now()
     device = device or session.device
     raw_json = _json(raw)
@@ -441,12 +455,15 @@ class Session:
         self.commands = 0
         self.closed = False
         self.started = time.time()
-        _enqueue("session", """
+        insert = ("session", """
             INSERT INTO sessions (session_id, ip, src_port, dst_port, device, protocol,
                                   started_at, client_version, meta)
             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb)
         """, (self.id, ip, src_port, dst_port, device, protocol, _now(),
               _clip(client_version, 200), _json(meta)))
+        self._pending = [insert] if ip in MONITOR_IPS else None
+        if self._pending is None:
+            _enqueue(*insert)
         if log_connect:
             self.event("connect", dst_port=dst_port)
 
@@ -467,17 +484,23 @@ class Session:
                   payload=_clip(output, 2000), **kw)
 
     def set_client_version(self, version):
+        if self._pending is not None:
+            return
         _enqueue("session_upd", "UPDATE sessions SET client_version=%s WHERE session_id=%s",
                  (_clip(version, 200), self.id))
 
     def set_device(self, device):
         self.device = device
+        if self._pending is not None:
+            return
         _enqueue("session_upd", "UPDATE sessions SET device=%s WHERE session_id=%s", (device, self.id))
 
     def close(self, reason="closed"):
         if self.closed:
             return
         self.closed = True
+        if self._pending is not None:             # a health probe: nothing to keep
+            return
         self.event("disconnect", reason=reason, duration=round(time.time() - self.started, 3))
         _enqueue("session_close", """
             UPDATE sessions SET ended_at=%s, auth_attempts=%s, login_success=%s,

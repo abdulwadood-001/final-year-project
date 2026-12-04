@@ -64,6 +64,7 @@ t "honeypot role cannot run programs"  not roledb "COPY (SELECT 1) TO PROGRAM 'i
 
 echo "== dashboard: HTTPS + session login"
 TLS=$(grep -E '^DASHBOARD_TLS_PORT=' .env | cut -d= -f2); TLS=${TLS:-443}
+PORT=$(grep -E '^DASHBOARD_PORT=' .env | cut -d= -f2); PORT=${PORT:-80}
 B="https://127.0.0.1:$TLS"
 # curl on Windows cannot read Git-Bash paths like /tmp/x – give it native paths
 native() { cygpath -w "$1" 2>/dev/null || echo "$1"; }

@@ -60,6 +60,9 @@ setv PUBLISH_IP 0.0.0.0
 setv DASHBOARD_IP 127.0.0.1
 setv GEO_DEMO_MODE false
 setv MQTT_PUBLISH_PORT 1883
+setv DASHBOARD_PORT 9080          # 80/443 belong to the honeypot (docker-compose.prod.yml)
+setv DASHBOARD_TLS_PORT 9443
+setv MONITOR_IPS 172.31.76.1        # uptime probes connect from the Docker gateway; not stored
 grep -qE '^DASHBOARD_PASSWORD=.{10,}' .env || log "NOTE: DASHBOARD_PASSWORD is empty – a random one is printed by: docker compose logs auth-init"
 chown "$OWNER" .env && chmod 600 .env
 
@@ -75,4 +78,4 @@ cat > /etc/cron.d/honeybot <<CRON
 */15 * * * * root cd $DIR && bash deploy/integrity.sh >> /var/log/honeybot-integrity.log 2>&1
 */5 * * * *  root cd $DIR && bash deploy/vps/uptime.sh >> /var/log/honeybot-uptime.log 2>&1
 CRON
-log "done. Dashboard:  ssh -p $ADMIN_SSH_PORT -L 8443:127.0.0.1:8443 $OWNER@<server-ip>   then  https://localhost:8443/"
+log "done. Dashboard:  ssh -p $ADMIN_SSH_PORT -L 8443:127.0.0.1:9443 $OWNER@<server-ip>   then  https://localhost:8443/"

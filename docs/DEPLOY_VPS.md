@@ -65,7 +65,7 @@ From now on, connect with `ssh -i ~/.ssh/honeybot_vps -p 50022 azureuser@<IP>`.
 ## 3. Open the dashboard
 
 ```bash
-ssh -i ~/.ssh/honeybot_vps -p 50022 -L 8443:127.0.0.1:8443 azureuser@<IP>
+ssh -i ~/.ssh/honeybot_vps -p 50022 -L 8443:127.0.0.1:9443 azureuser@<IP>
 ```
 
 Then browse to <https://localhost:8443/>. The certificate is self-signed. Log in as
